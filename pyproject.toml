@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "circle-take"
+dynamic = ["version"]
+description = "Watch, circle, send: a local review room and scene budget gate for AI video agents."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.9"
+dependencies = []
+keywords = ["video", "review", "dailies", "ai-video", "mcp", "local-first", "budget-gate"]
+classifiers = [
+  "Environment :: Web Environment",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Topic :: Multimedia :: Video",
+]
+
+[project.scripts]
+circle-take = "circle_take.cli:main"
+
+[tool.setuptools]
+packages = ["circle_take", "circle_take.ext"]
+
+[tool.setuptools.dynamic]
+version = { attr = "circle_take.__version__" }
+
+[tool.setuptools.package-data]
+circle_take = ["web/*", "skill/*", "demo/*", "demo/*/*"]
+"circle_take.ext" = ["mac/*.m", "mac/*.sh"]

@@ -1,0 +1,5 @@
+recursive-include circle_take *
+include tools/budget_gate.py README.zh-CN.md CHANGELOG.md CONTRIBUTING.md
+recursive-include docs *.jpg
+global-exclude __pycache__ *.py[cod] .DS_Store
+prune circle_take/ext/bin

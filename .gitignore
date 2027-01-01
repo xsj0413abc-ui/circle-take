@@ -1,0 +1,13 @@
+__pycache__/
+*.egg-info/
+build/
+dist/
+.circle-take/
+.DS_Store
+circle_take/ext/bin/
+.env
+.env.*
+!.env.example
+# sample folders made by `demo`
+/The Keeper*/
+/《守灯人》*/
