@@ -1,5 +1,16 @@
 # Changes
 
+## 0.2.2
+
+Images have two modes, next to the note box: Circle and Zoom.
+
+- The pointer matches the mode. Before, it was a magnifier even where a drag would circle.
+- Circle works at any zoom, and the line stays the same width on screen.
+- Zoom: click to zoom in there, click again to fit, drag to pan. The wheel and pinch zoom in both modes.
+- An image opens in Circle. A contact sheet opens in Zoom, so you can pick a panel. Your own choice holds until you close the viewer.
+- Circle something small while zoomed in and your agent gets a closer detail crop. Before, the crop showed a tiny red dot.
+- Zooming an image that already has circles on it is smooth again.
+
 ## 0.2.1
 
 The second round works.

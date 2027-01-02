@@ -1712,7 +1712,7 @@ function buildStage(o){
 }
 
 /* ==========================================================================
-   Lightbox: fills this page. Wheel or pinch to zoom, drag to pan, arrows to flip, two images side by side in sync
+   Lightbox: fills this page. Two modes, Circle and Zoom; the pointer shows which. Wheel and pinch zoom in both. Arrows flip, two images side by side in sync
    ========================================================================== */
 const dialog=make('dialog','viewer'), vBar=make('div','v-bar'), vStage=make('div','v-stage'), vFoot=make('div','v-foot');
 const vName=make('div','v-name'), vNum=make('span','meta'), vPct=make('span','meta v-pct'), vStrip=make('div','v-strip');
@@ -1720,21 +1720,27 @@ const panes=['left','right'].map(k=>{const p=make('div','v-pane '+k),im=make('im
 const vTip=make('div','v-tip');vTip.hidden=true;let tipTimer=0;
 const vPrev=btn('',()=>go(-1),'v-arrow prev'), vNext=btn('',()=>go(1),'v-arrow next');vPrev.title='上一张 ←';vNext.title='下一张 →';
 vPrev.append(icon('M12.5 3.5L6 10l6.5 6.5'));vNext.append(icon('M7.5 3.5L14 10l-6.5 6.5'));vPrev.setAttribute('aria-label','上一张');vNext.setAttribute('aria-label','下一张');
-const vFit=btn('整张',()=>{zoomTo(1)},'plain'), vIn=btn('＋',()=>zoomBy(1.4),'plain'), vOut=btn('－',()=>zoomBy(1/1.4),'plain');vIn.title='放大';vOut.title='缩小';
-const vPen=btn('画圈',()=>{if(V){V.pen=!vDraw();drawBig();refocus()}},'plain'), vPair=btn('并排对照',()=>pin(),'plain'), vClose=btn('关闭',()=>endNote(),'plain');vClose.title='Esc';
-vPen.title='放大以后想圈，先按这里；没放大时直接拖就是圈';
+const vFit=btn('整张',()=>{zoomTo(1)},'plain'), vIn=btn('＋',()=>zoomBy(1.4),'plain'), vOut=btn('－',()=>zoomBy(1/1.4),'plain');vIn.title='放大一点';vOut.title='缩小一点';
+const vPair=btn('并排对照',()=>pin(),'plain'), vClose=btn('关闭',()=>endNote(),'plain');vClose.title='Esc';
+const vTool=make('div','v-tool'), vPen=btn('',()=>hold(true),'plain v-pen'), vLoupe=btn('',()=>hold(false),'plain v-loupe');
+vPen.append(sv('svg',{viewBox:'0 0 20 20',class:'ic','aria-hidden':'true'},sv('circle',{cx:10,cy:10,r:5})),'画圈');vPen.title='按住拖一圈，放大以后也一样';
+vLoupe.append(icon('M8.7 3.4a5.3 5.3 0 1 0 0 10.6a5.3 5.3 0 0 0 0-10.6z','M12.6 12.6l4 4','M8.7 6.5v4.4M6.5 8.7h4.4'),'放大');vLoupe.title='点哪儿放大哪儿，再点回整张；按住能挪';
+vTool.append(vPen,vLoupe);vTool.setAttribute('role','group');vTool.setAttribute('aria-label','鼠标用来');
 vPair.title='把这张钉在左边，右边继续换图，两张一起放大、一起移动';
 const vNote=make('section','clip-note'), vInput=make('textarea'), vDone=btn('写好了',()=>endNote(),'prime');
 vInput.rows=1;vInput.placeholder='对这张图直接说，或在图上圈';vInput.setAttribute('aria-label','对这张图的意见');
-vNote.append(vInput,vDone);
-vBar.append(vNum,vName,vPct,vOut,vIn,vFit,vPen,vPair,vClose);vStage.append(vPrev,vNext,vTip);vFoot.append(vStrip,vNote);
+vNote.append(vTool,vInput,vDone);
+vBar.append(vNum,vName,vPct,vOut,vIn,vFit,vPair,vClose);vStage.append(vPrev,vNext,vTip);vFoot.append(vStrip,vNote);
 dialog.append(vBar,vStage,vFoot);dialog.setAttribute('aria-label','看大图');
 dialog.onclose=()=>{if(activeNote&&!dialog.open)endNote()};
 let V=null; // {o,list,i,pin,z,cx,cy,pen}
 
 const gauge=()=>{for(const q of panes){q.W=q.p.clientWidth;q.H=q.p.clientHeight;q.f=q.nw?Math.min(q.W/q.nw,q.H/q.nh):1}};
 const fit=q=>q.f||1;
-const vDraw=()=>V.pin<0&&(V.pen??(!panes[1].big||!!V.cell&&V.z<=cellFit()*1.01));
+// Pencil or magnifier. Until one is picked: a single image gets the pencil, a contact sheet gets the magnifier so panels can be opened. Once picked it sticks, through flipping and zooming
+const penFirst=()=>!V.board||!!V.cell, vDraw=()=>!look&&V.pin<0&&(V.pen??penFirst());
+const hold=pen=>{if(!V)return;V.pen=pen===penFirst()?null:pen;pens();refocus()};
+const pens=()=>{const on=vDraw();vTool.hidden=!!look||V.pin>=0;vPen.setAttribute('aria-pressed',String(on));vLoupe.setAttribute('aria-pressed',String(!on));vStage.classList.toggle('pen',on)};
 // Tall strips and flowcharts fill the width and scroll; single vertical frames (9:16, 2:3, 3:4…) show whole like landscape ones
 const tall=q=>q.nh/q.nw>1.05&&q.nh/q.nw>1.25*q.H/q.W&&![9/16,9/21,9/19.5,2/3,3/4,4/5].some(r=>Math.abs(q.nw/q.nh/r-1)<.025);
 const cellFit=()=>{const t=V?.cell,q=panes[1];return t&&q.nw?Math.min(q.W/(q.nw*t.w),q.H/(q.nh*t.h))/fit(q):1};
@@ -1742,22 +1748,20 @@ const zMax=q=>Math.max(6,5/fit(q),V?.cell?cellFit()*2:0);
 
 function lay(q,x,y){
   if(!q.nw)return;const f=q.f,w=q.nw*f,h=q.nh*f,a=`translate(${x.toFixed(2)}px,${y.toFixed(2)}px) scale(${V.z.toFixed(4)})`;
-  if(q.base!==f){q.base=f;for(const e of [q.im,q.ink]){e.style.width=w+'px';e.style.height=h+'px'}inkPic(q)}
+  if(q.base!==f){q.base=f;q.at=0;for(const e of [q.im,q.ink]){e.style.width=w+'px';e.style.height=h+'px'}}
+  if(q.at!==V.z){q.at=V.z;inkPic(q)}
   q.x=x;q.y=y;q.w=w*V.z;q.h=h*V.z;q.im.style.transform=q.ink.style.transform=a;
   const big=q.w*(V.cell?.w||1)>q.W+1||q.h*(V.cell?.h||1)>q.H+1;if(q.big!==big)q.p.classList.toggle('big',q.big=big);
 }
 const vc=camera(()=>{const q=panes[1];return {W:q.W||1,H:q.H||1,w:(q.nw||1)*q.f,h:(q.nh||1)*q.f}},c=>{
   const q=panes[1],l=panes[0];if(!V||!q.nw)return;
-  V.z=c.z;const was=q.big;lay(q,c.x+swipe.x,c.y);V.cx=q.w>q.W+1?(q.W/2-c.x)/q.w:.5;V.cy=q.h>q.H+1?(q.H/2-c.y)/q.h:.5;
+  V.z=c.z;lay(q,c.x+swipe.x,c.y);V.cx=q.w>q.W+1?(q.W/2-c.x)/q.w:.5;V.cy=q.h>q.H+1?(q.H/2-c.y)/q.h:.5;
   if(V.pin>=0&&l.nw){const w=l.nw*l.f*V.z,h=l.nh*l.f*V.z;Math.abs(w-q.w)<1&&Math.abs(h-q.h)<1?lay(l,c.x,c.y):lay(l,w<=l.W+1?(l.W-w)/2:clamp(l.W/2-V.cx*w,l.W-w,0),h<=l.H+1?(l.H-h)/2:clamp(l.H/2-V.cy*h,l.H-h,0))}
   word(vPct,Math.round(q.f*V.z*100)+'%　'+(V.cell?Math.round(q.nw*V.cell.w)+'×'+Math.round(q.nh*V.cell.h):'原图 '+q.nw+'×'+q.nh));
-  if(was!==q.big||V.pen!==V.penWas){V.penWas=V.pen;pens()}
 },{max:()=>zMax(panes[1]),limit:cellFit,windowOf:()=>V?.cell});
-const pens=()=>{vPen.hidden=!panes[1].big||V.pin>=0;vPen.setAttribute('aria-pressed',String(vDraw()));vStage.classList.toggle('pen',vDraw())};
 
 function drawBig(){
   if(!V)return;const old=cellFit();gauge();const q=panes[1];if(V.cell&&old)V.z=cellFit()*Math.max(1,V.z/old);if(q.nw){const w=q.nw*q.f*V.z,h=q.nh*q.f*V.z;vc.set(V.z,q.W/2-V.cx*w,q.H/2-V.cy*h)}else if(V.pin>=0&&panes[0].nw)lay(panes[0],(panes[0].W-panes[0].nw*panes[0].f)/2,(panes[0].H-panes[0].nh*panes[0].f)/2);
-  pens();
 }
 
 new ResizeObserver(()=>{
@@ -1765,16 +1769,17 @@ new ResizeObserver(()=>{
   if(q.W!==q.p.clientWidth||q.H!==q.p.clientHeight)drawBig();
 }).observe(vStage);
 const zoomBy=f=>{arrive();vc.to(clamp(vc.to_*f,cellFit(),zMax(panes[1])));refocus()};
-const zoomTo=z=>{arrive();V.pen=null;if(z===1&&V.cell)boardView.leave(true);else vc.to(z);refocus()};
+const zoomTo=z=>{arrive();if(z===1&&V.cell)boardView.leave(true);else vc.to(z);refocus()};
 
 const refocus=()=>(V?.o.hear?.viewFocus?.()||vInput).focus({preventScroll:true});
 
 const inksOf=(o,label)=>{const t=noteAt(o,label)?.text||'';return o.inks.filter(k=>(k.p===label||k.face&&k.w===label)&&t.includes(k.say)).flatMap(k=>k.s)};
-// Ink on images: stored at the image's own proportions, follows zoom
+// Ink on images: stored at the image's own proportions, follows zoom. The line stays the same width on screen, so circling something small doesn't cover it
+const nibOf=w=>clamp(w/230,2.6,6.5)/V.z;
 function inkPic(q){
   q.ink.replaceChildren();if(!V||!q.pic||!q.nw)return;
   const w=q.nw*fit(q),h=q.nh*fit(q);q.ink.setAttribute('viewBox',`0 0 ${w.toFixed(1)} ${h.toFixed(1)}`);
-  for(const s of inksOf(V.o,q.pic.label))q.ink.append(sv('path',{d:brush(s.map(p=>[p[0]*w,p[1]*h]),clamp(w/230,2.6,6.5)/cellFit())}));
+  for(const s of inksOf(V.o,q.pic.label))q.ink.append(sv('path',{d:brush(s.map(p=>[p[0]*w,p[1]*h]),nibOf(w))}));
 }
 function put(q,pic,keep){
   const job=q.job=(q.job||0)+1;q.nw=0;q.base=0;q.pic=pic;q.im.style.visibility='hidden';q.ink.replaceChildren();q.im.alt=pic.label;q.cap.textContent=pic.label;
@@ -1782,7 +1787,7 @@ function put(q,pic,keep){
     if(!V||q.job!==job||q.pic!==pic||!q.im.naturalWidth)return;
     q.nw=q.im.naturalWidth;q.nh=q.im.naturalHeight;q.base=0;
     // Tall strips and flowcharts: fill the width, start at the top, scroll down
-    gauge();if(!keep&&!q.swap&&q===panes[1]){V.z=1;V.cx=V.cy=.5;V.pen=null;if(tall(q)&&V.pin<0){V.z=clamp(Math.min(q.W/q.nw,1.5)/fit(q),1,zMax(q));V.cy=0}}
+    gauge();if(!keep&&!q.swap&&q===panes[1]){V.z=1;V.cx=V.cy=.5;if(tall(q)&&V.pin<0){V.z=clamp(Math.min(q.W/q.nw,1.5)/fit(q),1,zMax(q));V.cy=0}}
     q.im.style.visibility='';drawBig();if(q===panes[1]){shineTo(q.im,500);boardView.scan(job)}
   };
   q.im.onload=ready;
@@ -1814,7 +1819,7 @@ function showPic(i,keep,route){
 function go(d){arrive();if(V?.cell)return boardView.move(d);if(V?.back||V?.restore)return boardView.browse(d);if(V&&V.list.length>1)showPic((V.i+d+V.list.length)%V.list.length,V.pin>=0)}
 function pin(){
   if(V.pin>=0){V.pin=-1;dialog.classList.remove('pair');vPair.textContent='并排对照';showPic(V.i);return}
-  V.pin=V.i;dialog.classList.add('pair');vPair.textContent='退出并排';V.z=1;V.cx=V.cy=.5;V.pen=null;gauge();
+  V.pin=V.i;dialog.classList.add('pair');vPair.textContent='退出并排';V.z=1;V.cx=V.cy=.5;gauge();
   put(panes[0],V.list[V.pin],true);showPic((V.i+1)%V.list.length,true);
 }
 function growNote(){vInput.style.height='auto';vInput.style.height=Math.min(150,vInput.scrollHeight+2)+'px'}
@@ -1853,8 +1858,6 @@ function openPic(o,i,quiet){
   dialog.prepend(glow,veil);dialog.showModal();document.documentElement.classList.add('still');showPic(i);update();
   if(go_&&panes[1].nw){big.style.opacity=0;const land_=()=>{big.style.opacity='';trip=null};
     trip=fly([{src:im,a:{r:from},b:inBig()}],{host:dialog,response:.4,done:there=>{land_();if(!there)shut_()}})}
-  const seen=Number(get(prefix+'tip'))||0;clearTimeout(tipTimer);vTip.hidden=seen>2;
-  if(seen<3){if(!look)set(prefix+'tip',String(seen+1));vTip.textContent='点一下放大那一处，拖一下圈出来，滚轮或捏合再放大'+(list.length>1?'，← → 换图':'');tipTimer=setTimeout(()=>{vTip.hidden=true},5200)}
 }
 function shut_(){
   if(!activeNote)return;const o=activeNote.o;o.hear?.viewClosed?.();stopPicture();boardView.reset();activeNote=homeTo=null;V=null;spin.at=-1e4;swipe.lock=0;
@@ -1938,7 +1941,7 @@ let drag=null;
 const onPic=(q,e)=>{const r=q.p.getBoundingClientRect();return [(e.clientX-r.left-q.x)/q.w,(e.clientY-r.top-q.y)/q.h].map(v=>clamp(v,0,1))};
 vStage.addEventListener('pointerdown',e=>{
   if(!V||e.button||e.target.closest('button'))return;
-  arrive();const q=paneOf(e);drag={q,x:e.clientX,y:e.clientY,log:pace([]),caught:vc.sliding,far:false,on:e.target===q.im,draw:vDraw()&&V.pin<0&&q.nw&&e.target===q.im,pts:q.nw?[onPic(q,e)]:[]};
+  arrive();const q=paneOf(e);drag={q,x:e.clientX,y:e.clientY,log:pace([]),caught:vc.sliding,far:false,on:e.target===q.im,draw:vDraw()&&!!q.nw,pts:q.nw?[onPic(q,e)]:[]};
   drag.log.add(e.timeStamp,e.clientX,e.clientY);if(!drag.draw)vc.grab();try{vStage.setPointerCapture(e.pointerId)}catch(_){}
   e.preventDefault();
 });
@@ -1948,18 +1951,20 @@ vStage.addEventListener('pointermove',e=>{
   for(const c of e.getCoalescedEvents?.()||[e])drag.log.add(c.timeStamp,c.clientX,c.clientY);if(!drag.far)return;
   if(drag.draw){
     const list=e.getCoalescedEvents?.()||[];for(const c of list.length?list:[e])drag.pts.push(onPic(q,c));
-    if(!drag.path){q.ink.append(drag.path=sv('path',{class:'live'}));q.ink.classList.add('wet')}const w=q.w/V.z,h=q.h/V.z;drag.path.setAttribute('d',brush(drag.pts.map(p=>[p[0]*w,p[1]*h]),clamp(w/230,2.6,6.5)/cellFit(),true));
+    if(!drag.path){q.ink.append(drag.path=sv('path',{class:'live'}));q.ink.classList.add('wet')}const w=q.w/V.z,h=q.h/V.z;drag.path.setAttribute('d',brush(drag.pts.map(p=>[p[0]*w,p[1]*h]),nibOf(w),true));
   }else if(q.big){vStage.classList.add('drag');vc.drag(dx,dy)}
 });
 let lastTap=0,tapIn=false;
+const vHint=()=>{vTip.textContent='按住拖一圈就是圈。想放大，切到「放大」';vTip.hidden=false;clearTimeout(tipTimer);tipTimer=setTimeout(()=>{vTip.hidden=true},2600)};
 const drop=e=>{
   if(!drag||!V){drag=null;return}
   const {q,far,on,draw,pts,path,log,caught}=drag;drag=null;vStage.classList.remove('drag');path?.remove();q.ink.classList.remove('wet');
-  if(e.type==='pointerup'&&far&&draw&&pts.length>3)circlePic(q,thin(pts));
+  if(e.type==='pointerup'&&far&&draw&&pts.length>3&&pts.some(p=>p.every(v=>v>0&&v<1)))circlePic(q,thin(pts)); // Starting on the black edge is fine; a stroke that never touches the image does not count
   else if(far&&!draw){const [vx,vy]=e.type==='pointerup'?log.at(e.timeStamp):[0,0];vc.fling(vx,vy)} 
   else if(e.type==='pointerup'&&!far){
     const r=q.p.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top,again=lastTap>0&&e.timeStamp-lastTap<330;lastTap=e.timeStamp;
     if(caught&&!again)vc.fling(0,0);             
+    else if(draw&&on)vHint();                    // Pencil in hand: a click does not zoom, it says how to
     else if(V.cell&&!again)boardView.leave();
     else if(!on)endNote();                       // Click the black edge to close
     else if(V.cell&&again)vc.to(clamp(cellFit()*2,1,zMax(q)),x,y);
@@ -2565,7 +2570,7 @@ const boardView=(()=>{
   const status=make('span','v-count');status.setAttribute('aria-live','polite');status.setAttribute('aria-atomic','true');
   stepper.append(icon('M3 3h5v5H3z M12 3h5v5h-5z M3 12h5v5H3z M12 12h5v5h-5z'),status);
   vPct.before(stepper,open,back);q.p.append(outlines);stepper.hidden=open.hidden=back.hidden=outlines.hidden=true;
-  vPair.classList.add('v-pair');vFit.classList.add('v-fit');vClose.classList.add('v-close');vPen.classList.add('v-pen');
+  vPair.classList.add('v-pair');vFit.classList.add('v-fit');vClose.classList.add('v-close');
   vIn.setAttribute('aria-label',vIn.title);vOut.setAttribute('aria-label',vOut.title);
   const hint=vInput.placeholder;let timer=0,matchJob=0,target=-1,motion=null;
   const saved=()=>noteAt(V.o,V.list[V.i].label)?.text||'';
@@ -2596,6 +2601,7 @@ const boardView=(()=>{
     }
     vInput.placeholder=c?'说说第 '+(c.i+1)+' 格':hint;
     vInput.setAttribute('aria-label',c?'第 '+(c.i+1)+' 格的意见':'对这张图的意见');
+    pens();
   }
   const mask=(c,animate=false)=>{
     const s=c?'inset('+[c.y,1-c.x-c.w,1-c.y-c.h,c.x].map(x=>(Math.max(0,x)*100).toFixed(5)+'%').join(' ')+')':'';
@@ -2624,7 +2630,6 @@ const boardView=(()=>{
       if(!tiles.length)return;
       V.board=tiles;ui();
       if(V.restore){const {home,i}=V.restore;V.restore=null;V.home=home;focus(i,true);return}
-      if(!vTip.hidden)vTip.textContent='点一格放大，按 ← → 逐格看';
     };
     clearTimeout(timer);timer=setTimeout(ready,cache.has(pic)?0:35);
   }
@@ -2686,18 +2691,18 @@ const boardView=(()=>{
     if(!V?.board?.[i]||!q.nw)return;
     arrive();if(drag)stopPicture();outlines.hidden=vTip.hidden=true;motion?.cancel();
     if(!V.cell&&!V.home)V.home=pos();
-    const c=V.cell={...V.board[i],i};V.pen=null;spin.at=-1e4;
-    ui();vInput.value=part().text;growNote();gauge();mask(c,!instant);inkPic(q);
+    const c=V.cell={...V.board[i],i};spin.at=-1e4;
+    ui();vInput.value=part().text;growNote();gauge();mask(c,!instant);
     if(instant){
       const z=cellFit();vc.set(z,q.W/2-(c.x+c.w/2)*q.nw*fit(q)*z,q.H/2-(c.y+c.h/2)*q.nh*fit(q)*z);
       if(dir&&!calm())motion=q.p.animate([{opacity:.7,transform:'translateX('+(dir*12)+'px)'},{opacity:1,transform:'none'}],{duration:165,easing:'cubic-bezier(.2,.65,.25,1)'});
     }else vc.frame(cellFit(),c.x+c.w/2,c.y+c.h/2);
-    pens();match();refocus();vInput.setSelectionRange(vInput.value.length,vInput.value.length);
+    match();refocus();vInput.setSelectionRange(vInput.value.length,vInput.value.length);
   }
   function leave(whole=false){
     if(!V?.cell)return;
-    const a=whole?null:V.home;V.cell=V.home=V.pen=null;lastTap=0;spin.at=-1e4;motion?.cancel();clearTimeout(matchJob);
-    ui();vInput.value=saved();growNote();gauge();mask(null,true);inkPic(q);vc.frame(a?.z||1,a?.cx??.5,a?.cy??.5);pens();refocus();
+    const a=whole?null:V.home;V.cell=V.home=null;lastTap=0;spin.at=-1e4;motion?.cancel();clearTimeout(matchJob);
+    ui();vInput.value=saved();growNote();gauge();mask(null,true);vc.frame(a?.z||1,a?.cx??.5,a?.cy??.5);refocus();
   }
   const move=d=>focus((V.cell.i+d+V.board.length)%V.board.length,true,d);
   const index=e=>{
@@ -2705,7 +2710,7 @@ const boardView=(()=>{
     const [x,y]=onPic(q,e);return V.board.findIndex(t=>x>=t.x&&x<t.x+t.w&&y>=t.y&&y<t.y+t.h);
   };
   function pick(p,e){
-    if(p!==q||!V.board||V.cell||V.pen===true)return false;
+    if(p!==q||!V.board||V.cell)return false;
     const i=index(e);
     if(i<0)return false;focus(i);return true;
   }
@@ -4592,8 +4597,9 @@ const stills=(()=>{
     const out={main:toURL(c),crop:null};
     if(!strokes)return out;
     const pts=strokes.flat(), X=pts.map(p=>p[0]), Y=pts.map(p=>p[1]);
-    const side=(a,b)=>{const w=Math.min(1,Math.max(b-a,.16)*1.4);return [clamp((a+b)/2-w/2,0,1-w),w]}; 
-    const [x,bw]=side(Math.min(...X),Math.max(...X)), [y,bh]=side(Math.min(...Y),Math.max(...Y));
+    
+    const side=(a,b,px)=>{const w=Math.min(1,Math.max(b-a,Math.min(.16,96/px))*1.4);return [clamp((a+b)/2-w/2,0,1-w),w]};
+    const [x,bw]=side(Math.min(...X),Math.max(...X),W), [y,bh]=side(Math.min(...Y),Math.max(...Y),H);
     if(bw*bh>.85)return out; 
     const sx=x*W, sy=y*H, sw=bw*W, sh=bh*H, L=Math.max(sw,sh), s=Math.min(1280/L,clamp(640/L,1,3)), [d,h]=canvas(sw*s,sh*s);
     h.drawImage(src,sx,sy,sw,sh,0,0,d.width,d.height);
