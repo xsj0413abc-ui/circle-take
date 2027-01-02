@@ -81,6 +81,14 @@ class App:
     def rel(self, p):
         return Path(p).resolve().relative_to(self.base).as_posix()
 
+    @staticmethod
+    def crew(v):
+        if v in (None, "", "main"):
+            return ""
+        if not isinstance(v, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", v):
+            raise ValueError("bad_crew")
+        return v
+
     def keep(self, src, dst):
         """Keep a backup. Copy-on-write on Apple filesystems, a plain copy elsewhere."""
         dst.parent.mkdir(parents=True, exist_ok=True)

@@ -1,4 +1,3 @@
-""
 import os
 import shutil
 import subprocess
@@ -13,7 +12,6 @@ def tool():
 
 
 def read(path, note=None):
-    ""
     if note and note.is_file():
         raw = note.read_bytes()
         return [raw[i:i + N] for i in range(0, len(raw) - N + 1, N)]
@@ -34,7 +32,6 @@ def gap(a, b):
 
 
 def shots(f):
-    ""
     d = [0.0] + [gap(f[i], f[i - 1]) for i in range(1, len(f))]
     cuts = [0]
     for i in range(2, len(f) - 2):
@@ -45,7 +42,6 @@ def shots(f):
 
 
 def unit(g):
-    ""
     m = sum(g) / N
     v = [x - m for x in g]
     s = sum(x * x for x in v) ** .5
@@ -53,7 +49,6 @@ def unit(g):
 
 
 def alike(f, g, A, B, memo):
-    ""
     def one(src, k, tag):
         key = (tag, k)
         if key not in memo:
@@ -72,7 +67,6 @@ def alike(f, g, A, B, memo):
 
 
 def trimmed(f, g, A, B):
-    ""
     la, lb = A[1] - A[0], B[1] - B[0]
     n, best = min(la, lb), (99, 0)
     ks = range(0, n, max(1, n // 14))

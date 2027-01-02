@@ -172,13 +172,18 @@ def attachment(folder, rel):
     return path
 
 
+def head_of(note):
+    """The way a note starts on the page: S07_v2 00:02.13"""
+    return " ".join(filter(None, (note["target"], note["timecode"])))
+
+
 def attach_frames(folder, notes, marks):
     # Match the full label, including centiseconds. Adjacent frames can be under 30 ms apart.
     marks = [m for m in marks if isinstance(m, dict)]
     for n in notes:
         if n["kind"] not in ("frame", "image"):
             continue
-        head = n["target"] + (" " + n["timecode"] if n["timecode"] else "")
+        head = head_of(n)
         for m in marks:
             if m.get("mark") is not None:
                 if m["mark"] != head:
@@ -215,9 +220,12 @@ def record(folder, rec, cards):
             n += 1
             note.update(id="%s-%d" % (rec["receipt"][:8], n), done=False, reply=None)
         sub["cards"].append({"id": item["id"], "title": item.get("title", item["id"]), "raw": item["decision"],
-                             "files": [f.rel for f in card.files] if card else [], "notes": notes})
+                             "files": [f.rel for f in card.files] if card else [],
+                             "stamps": [f.stamp for f in card.files] if card else [], "notes": notes})
     with locked(folder):
-        data = load(folder)
+        data, path = load(folder), store(folder) / "notes.json"
+        if not data["submissions"] and path.exists():  # someone edited it by hand and broke it: keep it, don't write over it
+            path.replace(path.with_suffix(".broken.json"))
         data["submissions"].append(sub)
         save(folder, data)
     return sub

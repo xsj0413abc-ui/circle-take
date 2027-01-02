@@ -1,24 +1,26 @@
 # 圈片 · Circle Take
 
-在本地浏览器放映室里并排或拉帘对比多条小样，停在任意帧用红笔圈出要改的地方、写一句话；你的 AI Agent 直接拿到片名、精确时码、带圈整帧和圈内局部放大图。另配一条命令行工具，给每场戏设积分上限，只有你本人能批。
+在画面上圈出哪里不对，你的编程 Agent 去改，改好了对着你自己画的圈核。
 
-[English](README.md) · v0.2.0 · [MIT 许可](LICENSE) · 仅需 Python 3.9+ 标准库与浏览器（无运行依赖，能跑命令行或 MCP 的 Agent 都能接）。
+[English](README.md) · [MIT 许可](LICENSE) · 在你自己的电脑上跑，有 Python 3.9 以上和浏览器就行，不用装别的
 
-![灯塔示范片的看片界面](docs/screen.zh.jpg)
+![煤油灯跳到了桌子另一边：圈出来、交出去，新的一版回来，新旧两边都带着同一个圈对着看](docs/round.gif)
 
-## 先试两分钟
+- **你**停在一帧上，画个圈，写一句话，点提交。
+- **你的 Agent** 拿到文件名、时码、带圈的整帧，和圈里那一小块的放大图。
+- **改好的**回到原来的位置。按 `R`，新旧两版摆在一起，圈还在，旁边写着 Agent 说它改了什么。
+
+给用 Claude Code、Codex 或别的能跑命令行的 Agent 做图做视频的人用。同一镜有几条备选，按 `G` 一起放，按 `W` 拉帘比，选中哪条跟意见一起交。
+
+## 先试一下
 
 ```sh
-git clone https://github.com/xsj0413abc-ui/circle-take && cd circle-take
-python3 -m circle_take demo "./《守灯人》 · 五镜连看 · 第一版"
+uvx --from git+https://github.com/xsj0413abc-ui/circle-take circle-take demo
 ```
 
-1. 浏览器打开一份 5 镜静音示范片。空格播放/暂停，逗号和句号逐帧进退；在画面上拖出一个红圈，输入修改意见（光标点进输入框自动静音）。
-2. 点第二张卡比较第八镜的三条备选小样：按 `G` 并排同放，按 `W` 拉帘对细节，按数字键选定采用哪一条。按 `?` 查看当前卡快捷键。
-3. 打开 **keyframes** 最后一张六宫格拼图：点任一格放大、左右键翻格写意见，也可一键穿回高清原图再返回拼图原位。
-4. 点 **提交**（`⌘ Return` 或 `Ctrl Enter`）将本轮意见、带圈整帧与局部裁图写入本地 `.circle-take/`；点 **导出** 支持 HTML 报告、CSV、Markdown、JSON、Resolve 标记 EDL 与 Final Cut 标记 FCPXML。
+没有 [uv](https://docs.astral.sh/uv/) 就把仓库克隆下来，在里面跑 `python3 -m circle_take demo`（Windows 把 `python3` 换成 `py`）。
 
-![用拉帘比较两条素材](docs/compare.jpg)
+浏览器会打开一部静音短片，右上角能切中文。S04 里的煤油灯放错了边：圈出来，写一句，点提交。按 `?` 看快捷键。
 
 ## 安装
 
@@ -26,13 +28,13 @@ python3 -m circle_take demo "./《守灯人》 · 五镜连看 · 第一版"
 uv tool install git+https://github.com/xsj0413abc-ui/circle-take      # 或 pipx install git+https://github.com/xsj0413abc-ui/circle-take
 ```
 
-需要 Python 3.9 以上，不装别的东西。没有上 PyPI，别按名字 `pip install`。不想安装就在克隆目录里用 `python3 -m circle_take` 代替 `circle-take`（Windows 用 `py -m circle_take`）。
+没有上 PyPI，别按名字 `pip install`。
 
-把仓库链接发给你的 Agent，说一句「帮我装好」，它照[英文说明的 Set it up 一节](README.md#set-it-up-for-the-agent-reading-this)做。接 MCP、接 `STUDIO.md`、挂 Claude Code 钩子都在那一节和下一节。
+然后把仓库链接发给你的 Agent，说一句「帮我装好」，它照[英文说明的 Set it up 一节](README.md#set-it-up-for-the-agent-reading-this)做。点提交只是把意见存下来，不会自己叫醒 Agent，交完跟它说一声。
 
 ## 每场的积分上限
 
-画面过了是一回事，花钱是另一回事，所以分成两条命令。两条都由你本人在自己的终端里跑，要亲手输入 `yes`；没有终端的 Agent 命令行跑不了。
+画面过了是一回事，花钱是另一回事，所以分成两条命令。两条都由你在自己的终端里跑，要亲手输入 `yes`；没有终端的命令行跑不了，Agent 平时用的就是那种。
 
 ```sh
 circle-take budget approve-visual ./renders --scene S01 --files ./renders/keyframes/S01.png          # 只过画面，0 积分
@@ -40,8 +42,8 @@ circle-take budget approve-budget ./renders --scene S01 --cap 30 --files ./rende
 circle-take budget spend ./renders --scene S01 --cost 12 -- <你的生成命令>                              # Agent 用这条投
 ```
 
-没批、超上限、参考图批完又改过，`spend` 都会拒绝。额度在终端里批，网页上没有批积分的按钮。
+没批、超上限、参考图批完又改过，`spend` 都会拒绝。参考图在你上次交意见以后换过，批之前会先告诉你。
 
-它防的是 Agent 忘事和自作主张，不是沙箱。`--cost` 是 Agent 自己报的数，不是平台账单；没写进钩子 `--match` 的脚本它也看不见。平台那边的消费上限照样要设。
+**光有这几条命令，只是提醒，不是锁。** 它拦得住忘事的 Agent，拦不住绕开 `spend` 的。用 Claude Code 就把[英文说明里的钩子](README.md#credit-caps-per-scene)挂上。`--cost` 是 Agent 自己报的数，不是账单，平台那边的消费上限照样要设。
 
-示范片《守灯人》由 AI 生成，人物都是虚构的，同样按 MIT 许可。本机服务只监听 `127.0.0.1`；通过 MCP 连接云端客户端时默认会附带截图，若只需文字和本地路径请传 `images: false`。
+示范片《守灯人》由 AI 生成，人物都是虚构的。

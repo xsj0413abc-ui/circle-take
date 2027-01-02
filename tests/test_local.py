@@ -83,9 +83,7 @@ class LocalReview(unittest.TestCase):
         self.assertRaises(OSError, server.Room, self.root)
 
     def test_optional_features_can_be_absent(self):
-        with patch("circle_take.ext.lineup.level", return_value=False), \
-             patch("circle_take.ext.shots.level", return_value=False), \
-             patch("circle_take.ext.shots.tool", return_value=None):
+        with patch("circle_take.ext.lineup.tool", return_value=None), patch("circle_take.ext.shots.tool", return_value=None):
             can = server.Room(self.root).ext.can
         self.assertNotIn("lineup", can)
         self.assertNotIn("shots", can)

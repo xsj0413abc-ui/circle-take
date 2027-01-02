@@ -8,9 +8,9 @@ from contextlib import redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
 
-from circle_take import budget, library
+from circle_take import budget, library, notes
 
-GATE = str(Path(__file__).resolve().parent.parent / "tools" / "budget_gate.py")
+ROOT = str(Path(__file__).resolve().parent.parent)
 OK = [sys.executable, "-c", "print('generated')"]
 AS_AGENTS_WRITE_IT = """circle-take budget spend f --scene S01 --cost 12 -- \\
   curl -sS https://api.example.com/my-gen \\
@@ -31,7 +31,7 @@ class Gate(unittest.TestCase):
         self.ref.write_bytes(b"one")
 
     def cli(self, *args, stdin=""):
-        return subprocess.run([sys.executable, "-IB", GATE, *args], input=stdin.encode(), capture_output=True, timeout=20)
+        return subprocess.run([sys.executable, "-B", "-m", "circle_take", "budget", *args], cwd=ROOT, input=stdin.encode(), capture_output=True, timeout=20)
 
     def spend(self, cost):
         return self.cli("spend", str(self.film), "--scene", "S01", "--cost", str(cost), "--", *OK)
@@ -77,20 +77,31 @@ class Gate(unittest.TestCase):
                 with self.assertRaisesRegex(budget.GateBlocked, "Only the owner"):
                     budget.owner_confirms("x")
 
+    def test_the_owner_is_told_what_they_have_not_looked_at(self):
+        self.assertEqual(budget.unseen(self.film, ["art/s01.png"]), [])  # they don't use the room
+        notes.record(self.film, {"receipt": "r1", "submitted_at": "today", "items": [{"id": "art/reel", "decision": "fine"}]},
+                     library.cards_in(self.film))
+        self.assertEqual(budget.unseen(self.film, ["art/s01.png"]), [])
+        self.ref.write_bytes(b"another picture")
+        self.assertEqual(budget.unseen(self.film, ["art/s01.png"]), ["art/s01.png changed after you last sent notes on it."])
+        (self.film / "art" / "s02.png").write_bytes(b"two")
+        self.assertEqual(budget.unseen(self.film, ["art/s02.png"]), ["You haven't sent notes on art/s02.png yet."])
+        self.assertRaises(budget.GateBlocked, budget.unseen, self.film, ["art/typo.png"])
+
     def test_hook(self):
         def denied(command, guard="my-gen|t2v"):
             out = self.cli("hook", "--match", guard, stdin=json.dumps({"tool_name": "Bash", "tool_input": {"command": command}}))
             self.assertEqual(out.returncode, 0)
             return b'"deny"' in out.stdout
         wrapped = "circle-take budget spend f --scene S01 --cost 1 -- "
-        for c in ("my-gen --shot 1", wrapped + "true; my-gen", wrapped + "true && my-gen", "echo budget_gate.py spend x; my-gen",
-                  "echo $(my-gen)", "circle-take budget approve-budget f --scene S01 --cap 9", "python3 -B tools/budget_gate.py approve-visual f --scene S",
+        for c in ("my-gen --shot 1", wrapped + "true; my-gen", wrapped + "true && my-gen", "echo circle-take budget spend x; my-gen",
+                  "echo $(my-gen)", "circle-take budget approve-budget f --scene S01 --cap 9", "python3 -B -m circle_take budget approve-visual f --scene S",
                   "echo {} > f/.circle-take/budget.json", "cd f/.circle-take && echo {} > budget.json",
                   "bash -c 'circle-take budget approve-budget f --scene S01 --cap 9'", "env -u CLAUDECODE circle-take budget approve-visual f --scene S",
                   "script -q /dev/null circle-take budget \\\n  approve-budget f --scene S01 --cap 9",
                   wrapped + "echo 'a; b'; my-gen 'c'", wrapped + 'echo "$(my-gen)"', wrapped + "echo `my-gen`", "bash -c 'my-gen'"):
             self.assertTrue(denied(c), c)
-        for c in (wrapped + "my-gen --shot 1", "python3 -B tools/budget_gate.py spend f --scene S01 --cost 1 -- my-gen",
+        for c in (wrapped + "my-gen --shot 1",
                   "python3 -B -m circle_take budget spend f --scene S01 --cost 1 -- my-gen", "ls -la", "git status",
                   "KEY=x " + wrapped + "my-gen", "for s in S01 S02; do circle-take budget spend f --scene $s --cost 1 -- my-gen; done", AS_AGENTS_WRITE_IT):
             self.assertFalse(denied(c), c)

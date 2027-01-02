@@ -48,13 +48,16 @@ class Room:
         self.folder = Path(folder).resolve()
         self.id = library.folder_id(self.folder)
         self.lock = threading.RLock()
-        self._cards, self._at = [], 0.0
+        self._cards, self._had, self._files, self._at = [], {}, {}, 0.0
         store = notes.store(self.folder)
         if any(p.is_symlink() for p in store.rglob("*")):
             raise OSError("Refusing links inside the review store")
         self.ext = load_extensions(self.folder)
         if self.ext:
             self.ext.file = self.resolve_media
+            if "api/prev" in self.ext.posts:
+                ask, *rest = self.ext.posts["api/prev"]
+                self.ext.posts["api/prev"] = (lambda req: self.last_round(ask(req), req.json["id"]), *rest)
 
     def resolve_media(self, src):
         if not isinstance(src, str) or not src or "\0" in src:
@@ -67,9 +70,43 @@ class Room:
 
     def cards(self, max_age=1.5):
         with self.lock:
-            if time.time() - self._at > max_age:
-                self._cards, self._at = library.cards_in(self.folder), time.time()
+            if time.time() - self._at >= max_age:
+                self._had, self._files = self._files, {}
+                self._cards, self._at = library.cards_in(self.folder, notes.load(self.folder)["submissions"], self.landed), time.time()
             return self._cards
+
+    def landed(self, f):
+        """A clip that is still downloading isn't here yet. Until it has been still for three seconds, the room keeps what it had."""
+        if self._at and abs(time.time() - f.mtime) < 3:
+            f = self._had.get(f.rel)
+        if f:
+            self._files[f.rel] = f
+        return f
+
+    def last_round(self, got, card_id):
+        """What was said about this card last time, with what the agent said about each note."""
+        past = [(s["id"], c) for s in notes.load(self.folder)["submissions"] for c in s["cards"]]
+        if got["found"]:
+            past = [c for receipt, c in past if (receipt, c["id"]) == (got["receipt"], got["id"])]
+            got["decision"] = self.still_here(got, card_id)
+        else:  # pictures and scripts have no old version to line up, but the agent may have replied
+            past = [c for _, c in past if c["id"] == card_id][-1:]
+        got["done"] = [{"head": notes.head_of(n), "text": n["text"], "reply": n["reply"]} for c in past for n in c["notes"] if n["done"]]
+        return got
+
+    def still_here(self, got, card_id):
+        """Each note is checked once, on the card its shot is on now."""
+        now = {f.rel: c.id for c in self.cards() for f in c.files + c.older}
+        was = {c["name"]: unquote(c["src"].split("?")[0]) for c in got["clips"]}
+        lines, here = [], got["id"] == card_id
+        for line in got["decision"].split("\n"):
+            m = notes.BLOCK.match(line)
+            if m:
+                stamp = notes.STAMP.match(m.group(1))
+                here = now.get(was.get(stamp.group(1) if stamp else m.group(1)), got["id"]) == card_id
+            if here:
+                lines.append(line)
+        return "\n".join(lines)
 
     def media(self, rel):
         """Only files the scan found, or files inside .circle-take/, are ever served."""
@@ -82,7 +119,7 @@ class Room:
             return target if target.suffix.lower() in library.IMAGE | library.VIDEO | library.AUDIO else None
         for age in (30, 0):
             for c in self.cards(age):
-                for f in c.files:
+                for f in c.files + c.older:
                     if f.rel == rel:
                         return f.path
         return None
@@ -203,13 +240,7 @@ class Handler(BaseHTTPRequestHandler):
         if rel.startswith("api/delivery/"):
             receipt = rel.rsplit("/", 1)[-1]
             status = "confirmed" if receipt in notes.read_ids(room.folder) else "pending" if notes.someone_waiting(room.folder) else "attention"
-            return self.send_json(200, {"status": status})
-        if rel == "api/done":
-            done = []
-            for s in notes.load(room.folder)["submissions"]:
-                for c in s["cards"]:
-                    done += [{"card": c["id"], "target": n["target"], "time": n["timecode"], "text": n["text"], "reply": n["reply"]} for n in c["notes"] if n["done"]]
-            return self.send_json(200, {"done": done[-60:]})
+            return self.send_json(200, {"status": status, "read_with": 'circle-take wait "%s"' % room.folder})
         if rel.startswith("api/"):
             out = room.ext and room.ext.do_get(rel, parsed.query)
             return self.send_bytes(out.code, out.data, out.ctype) if out else self.send_error(404)
@@ -298,7 +329,7 @@ def notes_page(folder, lang):
         for card in sub["cards"]:
             out.append("<h3>%s</h3><ul>" % escape(card["title"]))
             for n in card["notes"]:
-                head = (n["target"] or t("Overall", "整体")) + (" " + n["timecode"] if n["timecode"] else "")
+                head = notes.head_of(n) or t("Overall", "整体")
                 text = t(": ", "：").join(x for x in (n["verdict"] and {"keep": t("Keep", "通过"), "tweak": t("Tweak", "微调"), "retake": t("Retake", "重拍")}[n["verdict"]], n["text"]) if x)
                 shot = "".join('<a href="%s"><img src="%s" alt="%s" loading="lazy"></a>' %
                                (quote(n[key]), quote(n[key]), label)

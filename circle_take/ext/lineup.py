@@ -1,4 +1,3 @@
-""
 import array
 import base64
 import collections
@@ -8,7 +7,6 @@ import hashlib
 import json
 import math
 import os
-import queue
 import re
 import shutil
 import signal
@@ -19,16 +17,9 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-EYE, SRC, MAKE = HERE / "bin/lineup-mac", HERE / "mac/lineup.m", HERE / "mac/build.sh"
 BRAIN = "8"
 FEAT = "1"
 MOVIE, PICTURE = {".mp4", ".mov", ".m4v"}, {".jpg", ".jpeg", ".png", ".webp", ".heic", ".tif", ".tiff"}
-
-
-
-
-def eye_id():
-    return hashlib.sha256(SRC.read_bytes()).hexdigest()[:12] if SRC.exists() else "none"
 
 
 def tool(name):
@@ -38,32 +29,7 @@ def tool(name):
 
 
 def level():
-    ""
-    force = os.environ.get("CIRCLE_TAKE_LINEUP", "")
-    if force == "off":
-        return False
-    if sys.platform == "darwin" and force != "ffmpeg":
-        import platform
-        ver = [int(x) for x in (platform.mac_ver()[0] or "0").split(".")[:1]]
-        if ver and ver[0] >= 12 and eye():
-            return "face" if ver[0] >= 14 and force != "frame" else "frame"
     return "frame" if tool("ffmpeg") and tool("ffprobe") else False
-
-
-def eye():
-    ""
-    if sys.platform != "darwin" or os.environ.get("CIRCLE_TAKE_LINEUP") == "ffmpeg":
-        return None
-    if not EYE.is_file() or EYE.is_symlink():
-        return None
-    try:
-        result = subprocess.run([str(EYE), "--level"], capture_output=True, text=True, timeout=4)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return str(EYE) if result.returncode == 0 and result.stdout.split()[-1:] == [eye_id()] else None
-
-
-
 
 
 GAMMA = [(v / 255 / 12.92 if v <= 10 else ((v / 255 + .055) / 1.055) ** 2.4) for v in range(256)]
@@ -82,7 +48,6 @@ def pct(v, p):
 
 
 def eye_color(e):
-    ""
     b = base64.b64decode(e)
     P = [lab(*b[i * 3:i * 3 + 3])[1:] for i in range(196) if math.hypot(i % 14 - 6.5, i // 14 - 6.5) < 6.6]
     P = sorted(P, key=lambda p: -math.hypot(*p))[:len(P) * 3 // 10]
@@ -90,7 +55,6 @@ def eye_color(e):
 
 
 def coat(f):
-    ""
     th = base64.b64decode(f["th"])
     P = [((i % 32 + .5) / 32, (i // 32 + .5) / 32) + lab(*th[i * 4:i * 4 + 3]) + (th[i * 4 + 3],) for i in range(1024) if th[i * 4 + 3] > 140]
     k, zone, tone = f["kp"], {}, {}
@@ -146,10 +110,7 @@ def coat(f):
     return {"Z": {a: rd(b) for a, b in zone.items()}, "v": rd(v), "tone": {a: rd(b) for a, b in tone.items()}}
 
 
-
-
 class Alike:
-    ""
 
     def __init__(self):
         self.S, self.F = [], []
@@ -195,8 +156,6 @@ class Alike:
         return (math.sqrt(s / m) if m else .5) + .5 * math.dist(a["v"], b["v"])
 
 
-
-
 JOIN, FUSE, CLASH, NEAR = .42, .26, .35, 6
 SAME = .58
 
@@ -207,7 +166,6 @@ def best_of(v, k):
 
 
 def group(faces, S, apart, seeds):
-    ""
     known = {i: r for r, ids in seeds.items() for i in ids}
     T = collections.OrderedDict()
     for i, f in enumerate(faces):
@@ -371,8 +329,6 @@ def group(faces, S, apart, seeds):
     return out
 
 
-
-
 FLOOR = {"t15": .05, "t30": .06, "t50": .08, "ha": 2, "hb": 3, "na": 2.5, "nb": 3.5, "nl": .12, "tx": .2}
 PART = {"t15": ("t", 1), "t30": ("t", 1), "t50": ("t", .5), "ha": ("h", 1), "hb": ("h", 1), "na": ("n", 1), "nb": ("n", 1), "nl": ("n", .5), "tx": ("x", 1)}
 HEAVY = {"t": 1, "h": .7, "n": .5, "x": .45}
@@ -387,7 +343,6 @@ def middle(v, w):
 
 
 def oddness(row, base):
-    ""
     places = collections.Counter(f["pl"] for f in row)
     out, raw, rely = {}, {}, {}
 
@@ -425,7 +380,6 @@ def oddness(row, base):
 
 
 def plain_sight(f, row, base):
-    ""
     by = collections.defaultdict(list)
     for g in row:
         if g["pl"] != f["pl"]:
@@ -450,7 +404,6 @@ def plain_sight(f, row, base):
 
 
 def jump(a, b):
-    ""
     P, Q = ([bg[i:i + 4] for i in range(0, len(bg), 4) if bg[i + 3] > .3] for bg in (a, b))
     if len(P) < 3 or len(Q) < 3:
         P, Q = ([bg[i:i + 4] for i in range(0, len(bg), 4) if bg[i + 3] > .02] or [[0, 0, 0, 1]] for bg in (a, b))
@@ -459,8 +412,6 @@ def jump(a, b):
     hue = far(mean(P), mean(Q))
     near = lambda c, d: sum(min(far(x, y) for y in d) * x[3] for x in c) / sum(x[3] for x in c)
     return round(min(1, max(0, (.55 * hue + .45 * (near(P, Q) + near(Q, P)) / 2 - 2) / 34)), 2)
-
-
 
 
 def dump(p, d):
@@ -479,7 +430,6 @@ def load(p, other=None):
 
 @contextlib.contextmanager
 def alone(p):
-    ""
     p.parent.mkdir(parents=True, exist_ok=True)
     with open(p, "a") as f:
         with contextlib.suppress(ImportError):
@@ -492,8 +442,9 @@ KEEP = ("Z", "v", "tone", "front", "bg", "q", "near", "px", "kind", "person")
 
 
 class Book:
-    def __init__(self, store):
-        self.path, self.dir = store / "cast.json", store / "cast"
+    def __init__(self, store, crew=""):
+        home = store / "crews" / crew if crew else store
+        self.path, self.dir = home / "cast.json", home / "cast"
         self.lock = store / "lineup/.cast-lock"
         self.read()
 
@@ -519,7 +470,6 @@ class Book:
         return self.d["characters"][-1]
 
     def learn(self, r, faces, why):
-        ""
         have = {s["key"] for s in r["samples"]}
         pool = sorted((f for f in faces if f["key"] not in have), key=lambda f: -f["q"])
         room = 12 - len([s for s in r["samples"] if why == "group" or s["why"] != "group"])
@@ -543,7 +493,6 @@ class Book:
         self.d["edits"][sig] = o + [{"t": f["t"], "x": round(x, 4), "y": round(y, 4), "who": rid}]
 
     def pinned(self, sig, f):
-        ""
         x, y = f["box"][0] + f["box"][2] / 2, f["box"][1] + f["box"][3] / 2
         for p in self.d["edits"].get(sig, []):
             if abs(p["t"] - f["t"]) < .05 and math.hypot(p["x"] - x, p["y"] - y) < .04:
@@ -555,13 +504,10 @@ def sample(s, i, rid):
     return dict(s, fp=array.array("f", base64.b64decode(s["fp"])), pl="sample%s-%d" % (rid, i), trk=0)
 
 
-
-
 SIGNED = {}
 
 
 def sign(p):
-    ""
     st = p.stat()
     k = (str(p), st.st_size, st.st_mtime_ns)
     if k not in SIGNED:
@@ -579,68 +525,15 @@ def _sign(p, n):
 
 
 def one_shot(name, dur):
-    ""
     return dur <= 30 and bool(re.match("^\\s*(s|sc|shot|镜|镜头|第)?[\\s_\\-]*0*\\d+", name, re.I))
 
 
 def look(jobs, tell, plain=False):
-    ""
-    exe, left = eye(), {j["i"]: j for j in jobs}
-    if not exe:
-        for j in jobs:
-            by_ffmpeg(j, tell)
-        return
-    alone_ = False
-    while left:
-        p = subprocess.Popen([exe, "-j", "1" if alone_ else "3"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        text = "".join(json.dumps(dict(j, plain=plain), ensure_ascii=False) + "\n" for j in left.values()).encode()
-
-        def feed(pipe=p.stdin, text=text):
-            with contextlib.suppress(OSError), pipe:
-                pipe.write(text)
-        said, busy = queue.Queue(), []
-
-        def hear(pipe=p.stdout, said=said):
-            try:
-                with pipe:
-                    for line in pipe:
-                        said.put(line)
-            finally:
-                said.put(None)
-        threading.Thread(target=feed, daemon=True).start()
-        threading.Thread(target=hear, daemon=True).start()
-        stuck = False
-        while True:
-            try:
-                line = said.get(timeout=60)
-            except queue.Empty:
-                stuck = True
-                p.kill()
-                break
-            if line is None:
-                break
-            d = json.loads(line)
-            if d.get("begin"):
-                busy.append(d["i"])
-                continue
-            if d.get("end"):
-                busy.remove(d["i"])
-                left.pop(d["i"], None)
-            tell(d)
-        p.wait()
-        if not left:
-            return
-        if len(busy) == 1 or (alone_ and busy) or not busy:
-            i = busy[0] if busy else next(iter(left))
-            left.pop(i, None)
-            tell({"i": i, "end": True, "ok": False, "why": "Analysis stalled" if stuck else "Analysis failed"})
-            alone_ = False
-        else:
-            alone_ = True
+    for j in jobs:
+        by_ffmpeg(j, tell)
 
 
 def by_ffmpeg(j, tell):
-    ""
     out, bad = Path(j["out"]), lambda w: tell({"i": j["i"], "end": True, "ok": False, "why": w})
     out.mkdir(parents=True, exist_ok=True)
     try:
@@ -679,17 +572,14 @@ def ffmpeg_scene(p):
     return [x for i in range(0, 72, 3) for x in [round(v, 1) for v in lab(*r[i:i + 3])] + [1]] if len(r) == 72 else []
 
 
-
-
 class Job:
-    ""
 
     def __init__(self, dir_, base):
         self.dir, self.base = Path(dir_), Path(base)
         self.pool = self.dir.parent / "clips"
         self.store = self.dir.parent.parent
         self.order = load(self.dir / "job.json")
-        self.book = Book(self.store)
+        self.book = Book(self.store, self.order.get("crew", ""))
         self.parts, self.info, self.faces = {}, {}, {}
         self.alike, self.row_of, self.seen = Alike(), {}, set()
         self.state = load(self.dir / "state.json") or {"cast": [], "who": {}, "sure": {}, "next": 1}
@@ -712,7 +602,6 @@ class Job:
         return self.order["clips"] + self.order["cast"]
 
     def absorb(self, i, d):
-        ""
         c, n = self.items()[i], len(self.order["clips"])
         faces = [dict(f) for f in d.get("faces") or []]
         if self.plain and d.get("mid") and (c["split"] or not any(k.startswith("%s/" % c["sig"]) for k in self.faces)):
@@ -741,7 +630,6 @@ class Job:
 
 
     def seeds(self):
-        ""
         out = collections.OrderedDict()
         for z, fs in self.refs.items():
             name = self.order["cast"][z]["name"]
@@ -843,7 +731,6 @@ class Job:
 
 
     def out(self, state="working", error=""):
-        ""
         clips, st, stems = self.order["clips"], self.state, self.stems()
         pins, rows = set(st.get("pins", [])), collections.defaultdict(list)
         for k, c in st["who"].items():
@@ -926,7 +813,6 @@ class Job:
         return d
 
     def stems(self):
-        ""
         names = [c["name"] for c in self.order["clips"]]
         short = [safe(n.split("_")[0].strip() or n) for n in names]
         cnt, out, used = collections.Counter(short), [], set()
@@ -998,7 +884,6 @@ class Job:
         return out
 
     def seams(self, stems):
-        ""
         ends, out = [], []
         for i, c in enumerate(self.order["clips"]):
             ps = {d["seg"]: d for d in self.parts.get(i, [])}
@@ -1030,7 +915,6 @@ class Job:
 
 
     def warm(self):
-        ""
         todo = []
         for i, c in enumerate(self.items()):
             m = load(self.pool / c["cache"] / "meta.json")
@@ -1177,7 +1061,6 @@ class Job:
         return self.out(cur.get("state", "done"), cur.get("error", ""))
 
     def enrol(self, c):
-        ""
         r = self.book.get(c.get("rid"))
         if not r:
             ref = self.seeds().get(c.get("rid"), {}).get("base", [])
@@ -1195,7 +1078,6 @@ def safe(n):
 
 
 def prune(root, me):
-    ""
     with contextlib.suppress(OSError):
         jobs = sorted((p for p in root.iterdir() if re.fullmatch(r"[0-9a-f]{12}", p.name)), key=lambda p: -(p / "job.json").stat().st_mtime)
         for p in jobs[40:]:
@@ -1206,9 +1088,8 @@ def prune(root, me):
                 shutil.rmtree(p, ignore_errors=True)
 
 
-def plan(clips, cast, lv, base, find):
-    ""
-    ver, out, refs = "%s-%s" % (eye_id(), lv), [], []
+def plan(clips, cast, lv, base, find, crew=""):
+    ver, out, refs = lv, [], []
 
     def item(name, src, kind=None):
         c = {"name": name, "src": src, "kind": "clip", "split": False, "sig": "bad", "cache": "bad-" + hashlib.sha1(src.encode()).hexdigest()[:12]}
@@ -1229,12 +1110,11 @@ def plan(clips, cast, lv, base, find):
         r = item(c["name"], c["ref"])
         if r["kind"] == "still" and not r.get("gone"):
             refs.append(r)
-    d = {"clips": out, "cast": refs, "level": lv}
-    return hashlib.sha1(json.dumps([BRAIN, ver, [[c["name"], c["src"], c["sig"], c["split"]] for c in out + refs]], ensure_ascii=False).encode()).hexdigest()[:12], d
+    d = dict({"clips": out, "cast": refs, "level": lv}, **({"crew": crew} if crew else {}))
+    return hashlib.sha1(json.dumps([BRAIN, ver, [[c["name"], c["src"], c["sig"], c["split"]] for c in out + refs]] + [crew] * bool(crew), ensure_ascii=False).encode()).hexdigest()[:12], d
 
 
 def length(p):
-    ""
     try:
         with open(p, "rb") as f:
             end, at = p.stat().st_size, 0
@@ -1256,10 +1136,7 @@ def length(p):
     return 0
 
 
-
-
 class Shop:
-    ""
 
     def __init__(self, root, base):
         self.root, self.base, self.wait, self.now, self.proc = root, base, [], None, None
@@ -1329,14 +1206,15 @@ def register(app):
         cast = [c for c in b.get("cast") or [] if isinstance(c, dict) and text(c.get("name"), 24) and text(c.get("ref"), 1000)][:24]
         if not clips or len(clips) > 400:
             raise ValueError("clips_required")
-        job, order = plan(clips, cast, lv, app.base, app.file)
+        crew = app.crew(b.get("crew"))
+        job, order = plan(clips, cast, lv, app.base, app.file, crew)
         if all(c.get("gone") for c in order["clips"]):
             raise ValueError("bad_src")
         d = root / job
         with shop.locks[job]:
             cur = load(d / "result.json")
             whole = cur and cur["state"] == "done" and (not cur["faces"] or (app.base / cur["faces"][0]["img"]).exists())
-            if whole and (load(d / "state.json") or {}).get("book", 0) == (load(app.store / "cast.json") or {}).get("version", 0):
+            if whole and (load(d / "state.json") or {}).get("book", 0) == Book(app.store, crew).d.get("version", 0):
                 with contextlib.suppress(OSError):
                     os.utime(d / "job.json")
                 return {"job": job, "cached": True}
@@ -1381,35 +1259,6 @@ def register(app):
     app.can["lineup"] = lv
 
 
-
-
-def contact(d, base, to):
-    ""
-    T, GAP, PER = 148, 8, 14
-    pics, boxes, texts, y = [], [], [], 26
-    soft, red, dim = [.93, .91, .87], [.93, .42, .30], [.55, .53, .50]
-    for c in d["cast"]:
-        fs = [f for f in d["faces"] if f["who"] == c["id"] and f["best"]]
-        texts.append({"t": "%s  %d shots" % (c["name"], c["count"]), "x": 24, "y": y, "s": 24, "c": soft})
-        y += 42
-        for i, f in enumerate(fs):
-            x, yy = 24 + i % PER * (T + GAP), y + i // PER * (T + 26)
-            hot = f["odd"] >= .5
-            boxes.append({"x": x - 2 * hot, "y": yy - 2 * hot, "w": T + 4 * hot, "h": T + 4 * hot, "c": red if hot else [.2, .19, .18]})
-            if hot:
-                boxes.append({"x": x, "y": yy, "w": T, "h": T, "c": [.2, .19, .18]})
-            pics.append({"f": str(base / f.get("cut", f["img"])), "x": x, "y": yy, "w": T, "h": T})
-            at = "%s %d:%05.2f" % (f["id"].split("#")[0].split("@")[0][:10], int(f["t"]) // 60, f["t"] % 60)
-            texts.append({"t": at + ("Difference %.2f" % f["odd"] if f["odd"] >= .3 else ""), "x": x, "y": yy + T + 5, "s": 12, "c": red if hot else dim})
-        y += (len(fs) + PER - 1) // PER * (T + 26) + 22
-    spec = to.with_suffix(".plan.json")
-    dump(spec, {"w": 48 + PER * (T + GAP) - GAP, "h": max(y, 80), "pics": pics, "boxes": boxes, "texts": texts})
-    exe = eye()
-    ok = exe and subprocess.run([exe, "--sheet", str(spec), str(to)]).returncode == 0
-    spec.unlink()
-    return ok
-
-
 def main(a):
     if a[:1] == ["--work"]:
         with alone(Path(a[1]).parent / ".job-lock"):
@@ -1423,44 +1272,7 @@ def main(a):
                 print(e)
                 return 3
         return 0
-    if not a or a[0] in ("-h", "--help") or not Path(a[0]).is_dir():
-        print("Usage: python3 lineup.py FOLDER [-o OUTPUT] [--cast NAME=PHOTO.jpg ...]")
-        return 2
-    src, to, cast, rest = Path(a[0]).resolve(), None, [], a[1:]
-    while rest:
-        k = rest.pop(0)
-        if k == "-o" and rest:
-            to = Path(rest.pop(0)).resolve()
-        elif k == "--cast" and rest:
-            n, _, f = rest.pop(0).partition("=")
-            cast.append({"name": n, "ref": str(Path(f).resolve())})
-    to = to or Path.cwd() / ("lineup_" + src.name)
-    lv = level()
-    if not lv:
-        print("Install FFmpeg and FFprobe or build the macOS helper")
-        return 1
-    files = sorted(p for p in src.iterdir() if p.suffix.lower() in MOVIE | PICTURE and not p.name.startswith("."))
-    if not files:
-        print("No clips or images found")
-        return 1
-    base = Path("/")
-    job, order = plan([{"name": p.stem, "src": str(p)} for p in files], cast, lv, base, lambda s: Path(s).resolve(strict=True))
-    d = to / "lineup" / job
-    dump(d / "job.json", order)
-    t = time.time()
-    Job(d, base).run()
-    r = load(d / "result.json")
-    dump(to / "lineup.json", r)
-    ok = contact(r, base, to / "lineup.jpg")
-    print("%d clips in %.1f s: %s" % (r["total"], time.time() - t, ", ".join("%s, %d shots" % (c["name"], c["count"]) for c in r["cast"]) or "No faces found"))
-    for f in sorted((f for f in r["faces"] if f["best"] and f["odd"] >= .5), key=lambda f: -f["odd"]):
-        print("Check %s at %.2f s (%.2f)" % (f["clip"], f["t"], f["odd"]))
-    for b in r.get("bad", []):
-        print("Skipped %s (%s)" % (b["clip"], b["why"]))
-    print(to / "lineup.json")
-    if ok:
-        print(to / "lineup.jpg")
-    return 0 if r["state"] == "done" else 1
+    return 2
 
 
 if __name__ == "__main__":

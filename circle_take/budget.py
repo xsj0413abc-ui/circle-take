@@ -1,8 +1,4 @@
-#!/usr/bin/env python3
 """Scene credit caps locked to the reference files the owner approved.
-
-Single file, standard library only: run it as `circle-take budget ...`,
-as tools/budget_gate.py, or copy this one file into another project.
 
 It stops an agent that forgets or guesses. It is not a sandbox: an agent with
 full shell access can still call a provider directly or edit the state file.
@@ -23,11 +19,13 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-STORE = ".circle-take"
-GUARD = r"\b(generate[-_]video|generate[-_]image|render[-_]shot|submit[-_]clip|fal[-_]run|i2v|t2v)\b"
-GATE = r"^\s*(?:(?:do|then|else|time)\s+|\w+=\S*\s+)*(?:\S*(?:python[\d.]*|py)(?:\.exe)?\"?\s+(?:-\S+\s+)*?(?:\S*budget(?:_gate)?\.py\"?|-m\s+circle_take\s+budget)|\S*circle-take\s+budget)\s+"
+from . import library, notes
+from .library import STORE
 
-APPROVE = r"(?:budget(?:_gate)?\.py[\"']?|circle[-_]take[\"']?\s+budget)\s+approve-"
+GUARD = r"\b(generate[-_]video|generate[-_]image|render[-_]shot|submit[-_]clip|fal[-_]run|i2v|t2v)\b"
+GATE = r"^\s*(?:(?:do|then|else|time)\s+|\w+=\S*\s+)*(?:\S*(?:python[\d.]*|py)(?:\.exe)?\"?\s+(?:-\S+\s+)*?-m\s+circle_take|\S*circle-take)\s+budget\s+"
+
+APPROVE = r"circle[-_]take[\"']?\s+budget\s+approve-"
 STORE_FILE = r"(?s)\.circle-take\b.*?\bbudget\.(?:json|lock|tmp)\b"
 NESTED = r"\$\(([^()]*)\)|`([^`]*)`"
 PART = r"""(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^;\n|&'"\\])+"""
@@ -94,6 +92,18 @@ def state_of(film):
     finally:
         with contextlib.suppress(OSError):
             lock.unlink()
+
+
+def unseen(film, files):
+    """What the owner should know before typing yes. Silent if they don't use the room."""
+    marks, (shown, _) = fingerprint(files, film), library.history(notes.load(film)["submissions"])
+    out = []
+    for rel in marks if shown else ():
+        if rel not in shown:
+            out.append("You haven't sent notes on %s yet." % rel)
+        elif shown[rel][1] not in (None, library.Item(film, film / rel).stamp):
+            out.append("%s changed after you last sent notes on it." % rel)
+    return out
 
 
 def log(state, scene, event, credits, detail):
@@ -164,12 +174,12 @@ def spend(film, scene, cost, cmd):
 AGENT_ENV_KEYS = ("CLAUDECODE", "CODEX_CI", "CODEX_SANDBOX", "ANTIGRAVITY_AGENT", "CURSOR_AGENT", "GEMINI_CLI")
 
 
-def owner_confirms(what):
+def owner_confirms(*lines):
     """Approvals need a person at a terminal. Agent shells (even PTY-backed ones) cannot approve."""
     agent_pty = any(os.environ.get(k) for k in AGENT_ENV_KEYS) or os.environ.get("TERM") == "dumb"
     if not (sys.stdin.isatty() and sys.stderr.isatty()) or agent_pty:
         raise GateBlocked("Only the owner can approve. Ask them to run this in their own terminal window.")
-    print(what + "\nType yes to approve: ", end="", file=sys.stderr, flush=True)
+    print("\n".join(lines) + "\nType yes to approve: ", end="", file=sys.stderr, flush=True)
     if sys.stdin.readline().strip().lower() != "yes":
         raise GateBlocked("Not approved.")
 
@@ -232,7 +242,7 @@ def main(argv=None):
         if name == "spend":
             q.add_argument("--cost", type=float, required=True)
     q = sub.add_parser("hook", help="Claude Code PreToolUse hook (reads JSON on stdin)")
-    q.add_argument("--match", default=os.environ.get("BUDGET_GATE_CMD_REGEX") or GUARD, help="regex for your own paid commands")
+    q.add_argument("--match", default=GUARD, help="regex for your own paid commands")
     a = p.parse_args(argv)
     if a.action == "hook":
         return hook(a.match)
@@ -241,10 +251,11 @@ def main(argv=None):
         if not film.is_dir():
             raise GateBlocked("Not a folder: %s" % film)
         if a.action == "approve-visual":
-            owner_confirms("[%s] Approve the look only, 0 credits." % a.scene)
+            owner_confirms("[%s] Approve the look only, 0 credits." % a.scene, *unseen(film, a.files))
             print(approve_visual(film, a.scene, a.files))
         elif a.action == "approve-budget":
-            owner_confirms("[%s] Approve up to %g credits in total for %s" % (a.scene, a.cap, ", ".join(a.files) or "no reference files"))
+            owner_confirms("[%s] Approve up to %g credits in total for %s" % (a.scene, a.cap, ", ".join(a.files) or "no reference files"),
+                           *unseen(film, a.files))
             print(approve_budget(film, a.scene, a.cap, a.files, a.no_refs))
         elif a.action == "spend":
             return spend(film, a.scene, a.cost, cmd)
@@ -254,7 +265,3 @@ def main(argv=None):
         print("BLOCKED: %s" % err, file=sys.stderr)
         return 2
     return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

@@ -26,13 +26,13 @@ TOOLS = [
      "inputSchema": schema({"files": {"type": "array", "items": {"type": "string"}, "description": "Paths of video, image or script files to add"},
                             "scene": {"type": "string", "description": "Optional subfolder, shown as a scene"},
                             "open_browser": {"type": "boolean", "description": "Default true when the room wasn't already running"}})},
-    {"name": "wait_for_notes", "description": "Block until the director sends the next notes and return them. If it times out, call it again; notes sent in between are not lost.",
+    {"name": "wait_for_notes", "description": "Return the director's next notes, waiting a little if there are none. If it comes back empty, ask the director to tell you when they've sent some and call it then; nothing is lost in between.",
      "inputSchema": schema({"timeout_seconds": {"type": "number", "description": "Default 50"},
                             "images": {"type": "boolean", "description": "Include annotated frames and crops. Default true."}})},
     {"name": "read_notes", "description": "Read the director's notes, with the frames they point at.",
      "inputSchema": schema({"all": {"type": "boolean", "description": "Include notes already marked done"},
                             "images": {"type": "boolean", "description": "Include annotated frames and crops. Default true."}})},
-    {"name": "mark_done", "description": "Mark notes as handled. The director sees them as done, with your reply.",
+    {"name": "mark_done", "description": "Mark notes as handled. The director sees your reply next to their note when they check the fix, so do this before you put the fix up.",
      "inputSchema": schema({"note_ids": {"type": "array", "items": {"type": "string"}},
                             "reply": {"type": "string", "description": "One short line on what changed"}}, ["note_ids"])},
 ]
@@ -80,7 +80,7 @@ def call(name, args, default_folder, cancelled, progress):
         raise ValueError("not a folder: %s" % folder)
     folder = folder.resolve()
     if name == "list_clips":
-        cards = library.cards_in(folder)
+        cards = library.cards_in(folder, notes.load(folder)["submissions"])
         lines = ["Folder: %s" % folder, "Room: %s" % (server.running(folder) or "not running (use put_up_clips to open it)")]
         for c in cards:
             lines.append("\n%s  [%s]" % (c.id, c.kind))
@@ -107,7 +107,7 @@ def call(name, args, default_folder, cancelled, progress):
         finally:
             stop_beat.set()
         if not subs:
-            return [text("No notes yet. Call wait_for_notes again to keep waiting.")]
+            return [text("No notes yet. Ask the director to tell you when they've sent some, then call this again.")]
         return note_content(folder, subs, images=args.get("images", True))
     if name == "read_notes":
         subs = notes.load(folder)["submissions"]

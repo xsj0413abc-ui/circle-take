@@ -17,15 +17,31 @@ const read=async(path)=>{
 };
 // ?look=_candidate_….html opens an old page read-only: no drafts, no submit, no checking for new cards
 const look=(v=>wrap&&/^_候选_[^\/\\]+\.html$/.test(v||'')?v:'')(new URLSearchParams(location.search).get('look'));
-const source=async()=>new DOMParser().parseFromString(await read(look?encodeURIComponent(look):"cards.html"),'text/html');
-const cardsOf=root=>all('.card',root).filter(n=>n.matches('[data-id]')&&one('textarea',n));
-const valid=root=>{
-  const cards=cardsOf(root);
-  return one('h1',root)&&all('textarea',root).length===cards.length &&
-    new Set(cards.map(c=>c.dataset.id)).size===cards.length && cards.every(c=>c.dataset.id.trim()) &&
-    (cards.length || (!one('.card,main video,main audio,main img',root)&&/Nothing to review|暂无|没有待|无未决|全部[已]?定|无待|开机拍摄中|都定了|已全部|待命|没有需要/.test(root.body.textContent.slice(0,600))));
+
+const study='';
+const source=async()=>{
+  const text=await read(look?encodeURIComponent(look):"cards.html"),page=new DOMParser().parseFromString(text,'text/html');
+  page.said=text;return page; 
 };
-const digest=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)))).map(v=>v.toString(16).padStart(2,'0')).join('').slice(0,32);
+
+
+function stand(root){
+  const cards=all('.card[data-id]',root),times=new Map(),good=[],bad=[];
+  for(const c of cards)times.set(c.dataset.id,(times.get(c.dataset.id)||0)+1);
+  for(const c of cards){
+    const boxes=all('textarea',c).length,why=!c.dataset.id.trim()?'没有编号':times.get(c.dataset.id)>1?'和另一张重了号':one('.card[data-id]',c)?'里面套着另一张卡':boxes!==1?boxes?'意见框多了':'缺意见框':'';
+    if(why)bad.push({c,why});else good.push(c);
+  }
+  return {good,bad};
+}
+const cardsOf=root=>stand(root).good;
+const valid=root=>{
+  const {good,bad}=stand(root);
+  return !!one('h1',root)&&!!(good.length||bad.length||
+    !one('.card,main video,main audio,main img',root)&&/Nothing to review|暂无|没有待|无未决|全部[已]?定|无待|开机拍摄中|都定了|已全部|待命|没有需要/.test(root.body.textContent.slice(0,600)));
+};
+const sha=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)))).map(v=>v.toString(16).padStart(2,'0')).join('');
+const digest=async s=>(await sha(s)).slice(0,32);
 const clean=n=>{
   all('script,iframe,object,embed,link,base,form[action]',n).forEach(e=>e.remove());
   [n,...all('*',n)].forEach(el=>{
@@ -300,7 +316,7 @@ const CONTROL='.decision-box,.quick-row,.clip-picks,textarea,button';
 function dress(card){
   const rich=!!one(MEDIA,card);card.classList.add(rich?'rich':'read');
   for(const im of all('img',card)){im.loading='lazy';im.decoding='async'}
-  const typeset=t=>{const k=scriptOf(t,nameOf(card));return k?play(t,k,nameOf(card)):isMd(t)?paper(t):null};
+  const title=crews.bare(nameOf(card),flat(card.dataset.crewName||'')), typeset=t=>{const k=scriptOf(t,title);return k?play(t,k,title):isMd(t)?paper(t):null};
   for(const p of all('pre',card)){const t=p.textContent;if(t.trim())p.replaceWith(typeset(t)||slip(t))}
   for(const e of all('[style*="pre-wrap"]',card)){if(e.matches('textarea')||e.children.length||!e.textContent.trim())continue;const n=typeset(e.textContent);if(n)e.replaceWith(n)} // A whole script pasted in as one block gets typeset too
   for(const t of all('table',card))dressTable(t);
@@ -640,6 +656,9 @@ const ask=async(path,body,ms=12000)=>{
 };
 const can=ask('can',undefined,3000).catch(()=>({})); // What this machine can do: {lineup, hear, rounds, frames, clip}
 
+const crews={many:false,scope:null,table:null,load:async()=>false,settle(){},of:()=>({id:'',said:'',owner:{}}),idOf:()=>'',name:()=>'',
+  bare:title=>title,lined:queue=>queue,list:()=>[],sees:()=>true,marks:()=>false,tag:()=>make('em')};
+
 /* ==========================================================================
    Cards: read the incoming page and turn each card into picture + notes + a row of keys
    Fingerprints, drafts and receipts come from the original card
@@ -647,15 +666,18 @@ const can=ask('can',undefined,3000).catch(()=>({})); // What this machine can do
 const BRAND='圈片';
 const link=make('link');link.rel='stylesheet';link.href="viewer.zh.css";
 const styled=new Promise((ok,bad)=>{link.onload=ok;link.onerror=bad});document.head.append(link);
-const doc=wrap?await source():document;
-if(!valid(doc)) {
+const staff=crews.load(), doc=wrap?await source():document;
+
+const garbled=!valid(doc);
+if(garbled) {
   if(wrap) location.replace(look?encodeURIComponent(look):"cards.html?classic");
   return;
 }
+await staff;
 const signature=sig(doc);
-const raw=cardsOf(doc);
+const {good:raw,bad:flawed}=stand(doc);
 
-const sheetKey=c=>JSON.stringify([fpStr(c),c.dataset.creditQuote,c.dataset.audit]);
+const sheetKey=c=>JSON.stringify([fpStr(c),c.dataset.creditQuote,c.dataset.audit,c.dataset.crewId,c.dataset.workId]);
 const wasMap=new Map(raw.map(c=>[c.dataset.id,sheetKey(c)]));
 const sameCards=(d,rows)=>{
   const now=new Map(cardsOf(d).map(c=>[c.dataset.id,sheetKey(c)]));
@@ -676,16 +698,16 @@ function ledger(rawText){
     const rec=parse(line);
     if(!Array.isArray(rec?.items))continue;
     for(const it of rec.items){
-      const id=String(it?.id||'').trim(),text=String(it?.decision||'').trim();
-      if(id&&text)out.push({id,title:String(it.title||''),text,at:String(rec.submitted_at||''),
+      const id=String(it?.id||'').trim(),text=String(it?.decision||'').trim(),said=flat(String(it?.crew_name||''));
+      if(id&&text)out.push({id,title:crews.bare(String(it.title||''),said),text,at:String(rec.submitted_at||''),crew:crews.idOf(it.crew_id),work:String(it.work_id||''),said,
         version:it.review_version||'',receipt:rec.receipt||'',frames:it.frames,marks:it.marks,clips:it.clips,credit:it.credit_approval,audit:it.audit_review});
     }
   }
   return out;
 }
 let ledgerFailed=false;
-try{for(const x of ledger(await read("history.jsonl")))past.push(x)}catch{ledgerFailed=true}
-const priorOf=id=>past.findLast?.(x=>x.id===id);
+if(!study)try{for(const x of ledger(await read("history.jsonl")))past.push(x)}catch{ledgerFailed=true}
+const priorOf=(id,crew='')=>past.findLast?.(x=>x.id===id&&x.crew===crew);
 
 // ○ keep  △ close, needs changes  × no. Long sentences: only the opening counts
 const signOf=s=>/^(?:都不行|不顺|不行|全不行|重拍|重抽|退回|全退|不通过|No\b|None\b|Retake|Redo|Go again|Needs another)/.test(s)||s.length<=12&&/都不行|不顺|重拍|重抽|退回|[Rr]etake|[Rr]edo/.test(s)?'no':/^回改|将就|勉强|凑合|先用着|微调|按我.{0,6}(?:意见|说的)|(?:几处|几条).{0,8}(?:改|调|重拍)|还要改|还需要|[Tt]weak|[Ff]ine for now|[Ff]ix|[Cc]hange/.test(s)?'so':'ok';
@@ -736,7 +758,9 @@ const items=await Promise.all(raw.map(async(c,index)=>{
   const copy=copyNode(c);
   
   for(const n of all('.credit-summary',copy))n.removeAttribute('style');
-  const card=dress(copy), ta=one('textarea',card), title=nameOf(c);
+  const card=dress(copy), ta=one('textarea',card), full=nameOf(c), {id:crew,said,owner}=crews.of(c), title=crews.bare(full,said);
+  if(said)for(const h of all('h2,h3',card))if(!h.children.length&&crews.bare(h.textContent.trim(),said)!==h.textContent.trim())h.textContent=crews.bare(h.textContent.trim(),said); 
+  if(c.dataset.answered&&!get(receipt))set(receipt,JSON.stringify({at:c.dataset.answered,decision:priorOf(id)?.text||''}));
   const sent=look?null:parse(get(receipt)), left=get(prefix+'last.'+id), leftText=!look&&left&&left!==draft?get(left):'', oldText=look?null:leftText||get(legacy); 
   ta.value=look?'':get(draft)??'';ta.rows=1;ta.removeAttribute('style');
   ta.setAttribute('aria-label',"看片意见");
@@ -753,7 +777,7 @@ const items=await Promise.all(raw.map(async(c,index)=>{
   ta.remove();for(const n of all('.quick-row,.clip-picks,.decision-box',card))n.remove();
 
   // Retake cards quote last round's words under the title (added after fingerprinting, so drafts are unaffected)
-  const prior=sent?null:priorOf(id);
+  const prior=sent?null:priorOf(id,crew);
   if(prior){
     const s=flat(prior.text), pq=make('div','prior-quote'), h=one('h2,h3',card);
     pq.append(make('strong','','上一轮你说'),make('span','',s.length>140?s.slice(0,140)+'…':s));
@@ -772,7 +796,7 @@ const items=await Promise.all(raw.map(async(c,index)=>{
   const next=btn('下一条',()=>step(obj),'skip'), buttons=make('div','buttons');buttons.append(next,send);
   aside.append(row,say,buttons);el.append(card,aside);
 
-  const obj={rich:card.matches('.rich'),wordy:Number(card.dataset.wordy)>0,pics:[],takes:[],id,title,key,version,draft,receipt,legacy,card,ta,el,send,sendLabel,sendHint,next,note,quick,aside,row,ticker,stampBtn,signs,index,sent,prior,editing:false,dirty:false,option:'',fromOld:false,picks,fills:[],duck:false,inks:[]};
+  const obj={rich:card.matches('.rich'),wordy:Number(card.dataset.wordy)>0,pics:[],takes:[],id,title,titled:full,crew,said,owner,work:owner.work_id||'',key,version,draft,receipt,legacy,card,ta,el,send,sendLabel,sendHint,next,note,quick,aside,row,ticker,stampBtn,signs,index,sent,prior,editing:false,dirty:false,option:'',fromOld:false,picks,fills:[],duck:false,inks:[]};
   if(oldText&&!sent&&!ta.value&&!c.hasAttribute('data-audit')){
     const restore=btn(leftText?'找回上一版没交的话':'找回草稿',()=>{if(!ta.value.trim()||confirm('用旧草稿替换当前内容？')){obj.fromOld=true;write(obj,oldText);restore.remove()}},'plain');restore.title=oldText.slice(0,200);
     quick.append(restore);
@@ -801,6 +825,7 @@ const items=await Promise.all(raw.map(async(c,index)=>{
   });
   return obj;
 }));
+crews.settle();
 await styled;
 
 /* ==========================================================================
@@ -1569,7 +1594,7 @@ function buildStage(o){
   function circle(t,pts){
     if(look||busy)return;
     if(o.hearCircle?.(t,pts))return;
-    const c=clip(t),at=t.faced??facing(t),w=stampOf(c,at);t.faced=undefined;if(t.k!==S.k&&S.mode!=='wipe'){if(S.mode==='split'&&!few)S.b=S.k;turnTo(t,false)} 
+    const c=clip(t),at=t.faced??facing(t),w=stampOf(c,at);t.faced=undefined;if(o.inkSink)return o.inkSink(at,pts);if(t.k!==S.k&&S.mode!=='wipe'){if(S.mode==='split'&&!few)S.b=S.k;turnTo(t,false)} 
     let k=o.inks.find(i=>i.w===w);const old=k?.say;if(!k)o.inks.push(k={w,n:c.name,t:at,s:[]});
     k.s.push(pts);k.say='［'+k.s.map(whereOf).join('；')+'］';
     const cur=ta.value, i=old?inkAt(cur,w,old):-1, line=i>=0?cur.slice(0,i)+k.say+cur.slice(i+old.length):cur+(cur&&!cur.endsWith('\n')?'\n':'')+'【'+w+'】 '+k.say+' ';
@@ -2206,7 +2231,7 @@ function wireText(o){
   o.book={stops,cast,goTo,blocks,host,reel,toc,hitOf,chosen,labelOf,reading,TOP,LINE};
 
   /* ---------- Compared with the version you last read: new, changed, removed ---------- */
-  const mine=blocks.map(b=>flat(b.textContent)), shelfKey=prefix+'scripts', shelf=(look?null:parse(get(shelfKey)))||[], same=e=>e.t.length===mine.length&&e.t.every((x,i)=>x===mine[i]);
+  const mine=blocks.map(b=>flat(b.textContent)), shelfKey=prefix+'scripts'+(o.crew?'.'+o.crew:''), shelf=(look?null:parse(get(shelfKey)))||[], same=e=>e.t.length===mine.length&&e.t.every((x,i)=>x===mine[i]);
   const setMine=new Set(mine), me=shelf.findIndex(same), past_=(me<0?shelf:shelf.slice(0,me)).findLast(e=>e.t.filter(x=>setMine.has(x)).length>Math.min(e.t.length,mine.length)*.35);
   if(!look&&me<0){shelf.push({t:mine});while(shelf.length>5)shelf.shift();set(shelfKey,JSON.stringify(shelf))}
   const changes=past_?compare(past_.t,mine):[];
@@ -2250,10 +2275,12 @@ function compare(a,b){
   const nth=(t,at)=>{const i=t.shots.findIndex(s=>at<s.b-.004);return i<0?t.shots.length-1:i};
 
   async function split(o,t){
-    if(t.asked)return;t.asked=true;if(!(await can).shots)return;
+    if(t.asked)return;t.asked=true;let r=o.cutList&&{state:'done',cuts:o.cutList};if(!r&&!(await can).shots)return; 
     for(let i=0;i<120&&!t.dur;i++)await wait(250);
-    const src=t.solo.v.getAttribute('src');if(!src||!(t.dur>12)||SINGLE.test(t.solo.name)&&t.dur<=30)return;
-    let r;try{for(let i=0;i<150;i++){r=await ask('shots?src='+encodeURIComponent(src));if(r.state!=='working')break;await wait(i<8?400:1500)}}catch(e){return}
+    if(!r){
+      const src=t.solo.v.getAttribute('src');if(!src||!(t.dur>12)||SINGLE.test(t.solo.name)&&t.dur<=30)return;
+      try{for(let i=0;i<150;i++){r=await ask('shots?src='+encodeURIComponent(src));if(r.state!=='working')break;await wait(i<8?400:1500)}}catch(e){return}
+    }
     const cuts=(r.state==='done'?r.cuts:[]).filter(c=>c<t.dur-.1);if(!cuts.length)return;
     const edge=[0,...cuts,t.dur];t.shots=cuts.concat(t.dur).map((b,i)=>({a:edge[i],b}));
     t.over=make('div','shots');t.over.append(t.lit_=make('i'));t.seg.append(t.over);
@@ -2297,17 +2324,18 @@ function compare(a,b){
       o.shotNow=(t,at)=>glide(o,t,at);
     },
     show(o){if(o.stage)void split(o,o.takes[o.S.k])},
-    keys:o=>!here(o)?[]:[['放',[[o.takes.length>1?'⇧ ↑ ↓':'↑ ↓','上一镜，下一镜']]],...(o.takes.length>1?[]:[['批',[['A','这一镜通过'],['S','微调'],['D','重拍']]]])],
+    keys:o=>!here(o)||o.audit?[]:[['放',[[o.takes.length>1?'⇧ ↑ ↓':'↑ ↓','上一镜，下一镜']]],...(o.takes.length>1?[]:[['批',[['A','这一镜通过'],['S','微调'],['D','重拍']]]])],
     key(e,o){
       if(!o.stage||!here(o)||scrollY>=40)return;const one_=o.takes.length<2;
+      if(o.audit?.key(e))return true; 
       if((e.code==='ArrowUp'||e.code==='ArrowDown')&&e.shiftKey!==one_)return leap(o,e.code==='ArrowDown'?1:-1);
-      const k={KeyA:'ok',KeyS:'so',KeyD:'no'}[e.code];if(k&&one_&&!e.shiftKey&&!e.repeat)return verdict(o,k);
+      const k={KeyA:'ok',KeyS:'so',KeyD:'no'}[e.code];if(k&&one_&&!o.audit&&!e.shiftKey&&!e.repeat)return verdict(o,k);
     }});
 }
 
 
 {
-  const synth=window.speechSynthesis, KEY=prefix+'voice.';
+  const synth=window.speechSynthesis, keyOf=(o,name)=>prefix+'voice.'+(o.crew?o.crew+'/':'')+name; 
   const HE=/弟|哥|爷|爸|爹|叔|伯|公$|翁|先生|秀才|将军|和尚|道士|老板|师傅|师父|男|王|皇|郎|汉|兵/, SHE=/妈|娘|奶|婆|姐|妹|姑|姨|嫂|婶|女|妃|她|花|满/, OLD=/爷|奶|婆|翁|老|伯/;
   const MEN=/^(?:Eddy|Reed|Rocko|Grandpa|Han|Binbin|Bobo|Haohao|Kangkang)/i, AGED=/^Grand/i, FINE=/premium|enhanced|优化|高级|增强|高音质/i;
   let voices=[], R=null, spin=0, wish=null, late=false;
@@ -2320,7 +2348,7 @@ function compare(a,b){
   function castVoices(o){
     const map=new Map([['',{v:voices[0],pitch:1}]]), used=new Set([voices[0]]), pick=f=>voices.find(v=>!used.has(v)&&f(v));
     for(const name of o.book.cast){
-      const kept=voices.find(v=>v.name===get(KEY+name)), he=HE.test(name)&&!SHE.test(name), she=SHE.test(name)&&!HE.test(name), aged=OLD.test(name);
+      const kept=voices.find(v=>v.name===get(keyOf(o,name))), he=HE.test(name)&&!SHE.test(name), she=SHE.test(name)&&!HE.test(name), aged=OLD.test(name);
       let v=kept||pick(v=>AGED.test(v.name)===aged&&(!he||MEN.test(v.name))&&(!she||!MEN.test(v.name)))||pick(v=>(!he||MEN.test(v.name))&&(!she||!MEN.test(v.name)))||pick(()=>true), pitch=1;
       if(!v){v=voices[map.size%voices.length];pitch=[1.28,.78,1.45,.62][(map.size-1)%4]}
       used.add(v);map.set(name,{v,pitch});
@@ -2415,7 +2443,7 @@ function compare(a,b){
         if(R?.o!==o||o.book.chosen()||e.target.closest('button,a,summary,.side'))return;
         const who=e.target.closest('.who');
         if(who){ 
-          const n=who.firstChild.data, c=R.cast.get(n), v=voices[(voices.indexOf(c?.v)+1)%voices.length];R.cast.set(n,{v,pitch:1});set(KEY+n,v.name);say(n+'换成了「'+base(v)+'」的嗓子');
+          const n=who.firstChild.data, c=R.cast.get(n), v=voices[(voices.indexOf(c?.v)+1)%voices.length];R.cast.set(n,{v,pitch:1});set(keyOf(R.o,n),v.name);say(n+'换成了「'+base(v)+'」的嗓子');
         }
         const p=document.caretPositionFromPoint?.(e.clientX,e.clientY), r=p?null:document.caretRangeFromPoint?.(e.clientX,e.clientY), node=p?.offsetNode||r?.startContainer, off=p?p.offset:r?.startOffset, el=o.book.blocks.find(b=>b.contains(e.target));
         let i=who?-1:R.list.findIndex(x=>!x.head&&node&&x.r.comparePoint?.(node,off)===0);if(i<0)i=R.list.findIndex(x=>x.el===el&&!x.head);
@@ -2730,14 +2758,14 @@ function quotes(text,fills){
 const refused=o=>get(prefix+'dp.no.'+o.version);
 async function recall(o){
   const cs=clipsOf(o);let R=null;
-  if((await can).rounds)R=await ask('prev',{id:o.id,title:o.title,version:o.version,prev:o.card.dataset.prev||'',clips:cs.map(({c})=>({name:c.name,src:c.v.getAttribute('src')||'',join:c.join}))}).catch(()=>null);
-  const was=o.prior||o.card.dataset.prev&&priorOf(o.card.dataset.prev);if(!R&&was)R={found:true,how:'id',at:was.at,title:was.title,decision:was.text,clips:[],marks:[]}; 
+  if((await can).rounds)R=await ask('prev',{id:o.id,title:o.titled,crew:o.crew,work:o.work,version:o.version,prev:o.card.dataset.prev||'',clips:cs.map(({c})=>({name:c.name,src:c.v.getAttribute('src')||'',join:c.join}))}).catch(()=>null);
+  const was=o.prior||o.card.dataset.prev&&priorOf(o.card.dataset.prev,o.crew);if(!R&&was)R={found:true,how:'id',at:was.at,title:was.title,decision:was.text,clips:[],marks:[]}; 
   if(!R?.found||refused(o)===(R.receipt||R.at))return;
   const L=o.last={R,o,cs,P:[],id:R.receipt||R.at};
   take(L);recover(L);mark(L);bill(L);
   if(current===o)ready(L);
   for(let n=0;R.aligning&&n<90;n++){ 
-    await wait(1500);if(o.last!==L)return;const X=await ask('prev',{id:o.id,title:o.title,version:o.version,prev:o.card.dataset.prev||'',clips:cs.map(({c})=>({name:c.name,src:c.v.getAttribute('src')||'',join:c.join}))}).catch(()=>null);
+    await wait(1500);if(o.last!==L)return;const X=await ask('prev',{id:o.id,title:o.titled,crew:o.crew,work:o.work,version:o.version,prev:o.card.dataset.prev||'',clips:cs.map(({c})=>({name:c.name,src:c.v.getAttribute('src')||'',join:c.join}))}).catch(()=>null);
     const fine=X?.found&&X.receipt===R.receipt;R.aligning=!!fine&&X.aligning;if(fine)R.map=X.map;
     for(const p of L.P)if(aim(p,L)&&p.new)p.new.still=null;
     if(L.room){if(!R.aligning)L.room.again()}else if(current===o)ready(L);
@@ -2759,7 +2787,7 @@ function take(L){
   }
   if(rest.length)L.P.push({kind:'all',tag:'全片',lines:rest.map(q=>({q,no:false})),v:''});
   const at_=L.P.filter(p=>p.tag.includes(':'));if(new Set(at_.map(p=>p.tag)).size<at_.length)for(const p of at_)p.tag=clock(p.t); 
-  L.P.forEach((p,i)=>{p.i=i;aim(p,L)});
+  L.P.forEach((p,i)=>{p.i=i;aim(p,L)});each('quoted',L); 
 }
 
 function aim(p,L){
@@ -2949,7 +2977,7 @@ function go(o){
     else if(p.how==='raw')f.push(L.R.aligning?`停的是上一版的 ${clock(p.t||0)}，正在对切点`:`两版长短不一样，切点对不上，停的是上一版的 ${clock(p.t||0)}。拖右边那条线能自己对`);
     else if(p.hand!==undefined)f.push(`上一版的 ${clock(p.t||0)}，你对到了这一版的 ${clock(p.now)}`);
     if(p.q.was)f.push('上上轮就说过');
-    info.replaceChildren(f.join('　'));if(swap&&p.t!==null){const b_=btn(p.how==='ratio'?'改成按秒对':'改成按比例对',()=>swing(),'plain');b_.append(make('kbd','','T'));info.append(b_)}
+    info.replaceChildren(...(p.q.reply?[make('b','dp-reply',p.q.reply)]:[]),f.join('　'));if(swap&&p.t!==null){const b_=btn(p.how==='ratio'?'改成按秒对':'改成按比例对',()=>swing(),'plain');b_.append(make('kbd','','T'));info.append(b_)}
   }
   function swing(){const p=P[cur];if(!p||p.kind!=='spot'||p.how!=='ratio'&&p.how!=='sec')return;p.way=p.how==='ratio'?'sec':'ratio';redo(p)}
   function redo(p,keep){const had=p.v==='no';if(had)strike(L,p);aim(p,L);p.moved=false;if(had)jot(L,p);save(L);if(p.new&&!keep)p.new.still=null;if(P[cur]===p){turn++;stop();hood(B);facts(p);fitText();times(p.t??0,p.now);const my=turn;wash_(L,p,.1,()=>{if(my===turn)pics(p)});void wake(p,my)}}
@@ -3086,7 +3114,7 @@ function go(o){
       if(!(one_?lone:K.length))p.bars[0]=null;
     }
     p.bars.forEach((r,i)=>{if(!r)return;const row=make('div','dp-bar');row.append(...r);for(const c of r)c.classList.toggle('same',!!c.same);const w=make('div');w.append(row,make('b','',i?'这一版':'上一版'));bars.append(w)});
-    const list=make('ol');p.lines.forEach((l,i)=>{const li=make('li'),b=btn('',()=>cross(p,i),''),g=sv('svg',{viewBox:'0 0 28 28',class:'mk','aria-hidden':'true'});if(l.no)for(const s of sign('no',14,14,10,10,i))g.append(sv('path',{d:brush(s,2.6)}));b.append(l.no?g:make('kbd','',p.lines.length>1&&i<9?String(i+1):''),make('span','',(l.q.label?l.q.label+'：':'')+(l.q.words||l.q.text)));b.setAttribute('aria-pressed',String(l.no));b.title='点一下，单说这一句没改到';li.append(b);list.append(li)});
+    const list=make('ol');p.lines.forEach((l,i)=>{const li=make('li'),b=btn('',()=>cross(p,i),''),g=sv('svg',{viewBox:'0 0 28 28',class:'mk','aria-hidden':'true'});if(l.no)for(const s of sign('no',14,14,10,10,i))g.append(sv('path',{d:brush(s,2.6)}));b.append(l.no?g:make('kbd','',p.lines.length>1&&i<9?String(i+1):''),make('span','',(l.q.label?l.q.label+'：':'')+(l.q.words||l.q.text)));if(l.q.reply)b.lastChild.append(make('small','dp-reply',l.q.reply));b.setAttribute('aria-pressed',String(l.no));b.title='点一下，单说这一句没改到';li.append(b);list.append(li)});
     all_.replaceChildren(bars,make('h2','',p.lines.length>1?'说全片的这几句，做到了吗？':'说全片的这一句，做到了吗？'),list);const s=o.now()||B.pic.firstChild;if(s)glowTo(s,240);
   }
   function cross(p,i){undo.push([p.i,p.v,p.lines.map(l=>l.no)]);if(p.v==='no')strike(L,p);p.lines[i].no=!p.lines[i].no;p.v=p.lines.some(l=>l.no)?'no':'';if(p.v)jot(L,p);save(L);stamp(p,300);whole(p);lamps()}
@@ -3173,7 +3201,7 @@ function go(o){
 }
 
 plug({name:'对片',
-  card(o){if(o.takes?.length&&!look)void recall(o).catch(e=>console.error('对片',e))},
+  card(o){if(o.takes?.length&&!look&&!study)void recall(o).catch(e=>console.error('对片',e))},
   show(o){if(o.last){recheck(o.last);dial(o.last);ready(o.last)}},
   keys:o=>o.last?.P.length?[['比',[['R','对上一轮']]]]:[],
   key(e,o){if(e.code!=='KeyR'||e.shiftKey||e.repeat||!o.last?.P.length)return false;go(o);return true},
@@ -3413,19 +3441,20 @@ figure img.crop{max-width:62%;max-height:48mm}
   function download(name,text,type){
     const a=make('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
   }
+  const signed=o=>o.titled===o.title?o:Object.create(o,{title:{value:o.titled}}); 
   async function openReport(o){
     const tab=window.open('about:blank','_blank'); 
     if(tab){tab.document.title='看片报告';tab.document.body.style.cssText='margin:0;padding:40px;background:#15130f;color:#bdb5a6;font:15px/1.6 -apple-system,"PingFang SC",sans-serif';tab.document.body.textContent='正在排版'}
-    await ready(o);const sheet=collect(o), html=await report(sheet);
+    await ready(o);const sheet=collect(signed(o)), html=await report(sheet);
     if(tab&&!tab.closed)tab.location.replace(URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'})));
-    else download('看片报告_'+fileName(o.title)+'_'+today()+'.html',html,'text/html');
+    else download('看片报告_'+fileName(o.titled)+'_'+today()+'.html',html,'text/html');
     return tab&&!tab.closed?'在新页打开了':window.screeningApp?.savePrompt||'已存到下载';
   }
-  const save=(o,ext,type,fn)=>async()=>{await ready(o);download('看片意见_'+fileName(o.title)+'_'+today()+'.'+ext,fn(collect(o)),type);return window.screeningApp?.savePrompt||'已存到下载'};
+  const save=(o,ext,type,fn)=>async()=>{await ready(o);download('看片意见_'+fileName(o.titled)+'_'+today()+'.'+ext,fn(collect(signed(o))),type);return window.screeningApp?.savePrompt||'已存到下载'};
   async function copy(o){
-    const text=markdown(collect(o)); 
+    const text=markdown(collect(signed(o))); 
     try{await navigator.clipboard.writeText(text);return '已复制'}
-    catch(e){download('看片意见_'+fileName(o.title)+'_'+today()+'.md',text,'text/markdown');return window.screeningApp?.savePrompt||'复制不了，已存成文件'}
+    catch(e){download('看片意见_'+fileName(o.titled)+'_'+today()+'.md',text,'text/markdown');return window.screeningApp?.savePrompt||'复制不了，已存成文件'}
   }
   const ready=o=>{stills.remember(o);return Promise.all(stills.clipsOf(o).map(x=>clipInfo(x.c).catch(()=>null)))};
 
@@ -3475,7 +3504,7 @@ figure img.crop{max-width:62%;max-height:48mm}
 
   plug({name:'导出',
     card(){
-      if(button)return;
+      if(button||study)return;
       button=btn('导出',()=>current&&!busy&&open(current),'plain ex-open');button.title='把这张卡的意见带走';button.setAttribute('aria-haspopup','dialog');button.setAttribute('aria-expanded','false');
       helpBtn.before(button);
     },
@@ -3969,7 +3998,7 @@ async function find(){
   const o=X.o,x=X;if(x.asking)return;x.asking=true;x.state='working';x.shots.clear();whoIs();
   const todo=(u,done)=>{o.takes.forEach((t,k)=>t.seg.classList.toggle('jx-todo',o.takes.length>1&&!done&&k>=u*o.takes.length));if(o.takes.length>1||done)dim.remove();else{o.takes[0].seg.append(dim);dim.style.left=(u*100).toFixed(1)+'%'}};todo(0);
   try{
-    const sets=o.frameOnly?[]:looksOf(o), {job}=await ask('lineup',{card:o.id,clips:o.takes.filter(t=>!t.fold).map(t=>({name:t.solo.name,src:t.src||t.solo.v.getAttribute('src')})),...(sets.length?{cast:sets}:{})});x.job=job;
+    const sets=o.frameOnly?[]:looksOf(o), {job}=await ask('lineup',{card:o.id,crew:o.crew,clips:o.takes.filter(t=>!t.fold).map(t=>({name:t.solo.name,src:t.src||t.solo.v.getAttribute('src')})),...(sets.length?{cast:sets}:{})});x.job=job;
     for(let bad=0;;){
       let r;try{r=await ask('lineup/'+encodeURIComponent(job));bad=0}catch(e){if(++bad>4)throw e;await wait(600);continue}
       x.data=r;x.state=r.state;
@@ -4254,6 +4283,7 @@ vPair.before(dBig);
 const doors=()=>{if(!dTop.isConnected)pureBtn.before(dTop);dTop.hidden=!(current&&!current.stage&&current.jxCan);dBig.hidden=!(current?.jxCan&&!current.stage)};
 plug({name:'接戏',
   card(o){
+    if(study)return;
     void can.then(c=>{
       if(!c.lineup||!o.stage&&(c.lineup!=="face"||frames_(o).length<2))return;o.jxCan=true;o.frameOnly=c.lineup==='frame';if(!o.stage)return doors();
       const b=btn('',()=>come(o),'cell');b.append(icon('M10 3.2a3.3 3.3 0 100 6.6 3.3 3.3 0 000-6.6zM4 17c.4-3.4 2.9-5.2 6-5.2s5.6 1.8 6 5.2','M3.2 5v3.4M16.8 5v3.4'),make('small','','接戏'));b.title=c.lineup==='frame'?'逐镜看画面和接缝（L）':'每一镜的脸排在一起，看是不是同一个（L）';b.classList.add('jx-go');o.side.append(b)});
@@ -4454,7 +4484,7 @@ plug({name:'接戏',
     };
   }
   plug({name:'选段',
-    card(o){if(o.stage)o.rangePanel=rangePanel(o)},
+    card(o){if(o.stage&&!study)o.rangePanel=rangePanel(o)},
     show(o){o.rangePanel?.show()},hide(o){o.rangePanel?.hide()},
     key(e,o){return o.rangePanel?.key(e)},
     keys(o){return !o.rangePanel||!canSelect(o)?[]:[['选段',[['I / O','设入点、出点'],['U','循环、停止'],['X','清除选段'],...(look?[]:[['⇧ M','把选段写进意见']])]]]}
@@ -4611,7 +4641,7 @@ const stills=(()=>{
         remember(o);const slots=[];
         wants(o).forEach((n,j)=>jobs.push(async()=>{
           const img=await picture(o,n);if(!open)return;
-          const send=(url,more)=>ask('frame',{card:o.id,clip:n.kind==='time'?n.name:n.head,t:n.kind==='time'?n.sec:null,jpeg:url,...more},Math.max(300,end-performance.now())).then(x=>x.file);
+          const send=(url,more)=>ask('frame',{card:o.id,crew:o.crew,clip:n.kind==='time'?n.name:n.head,t:n.kind==='time'?n.sec:null,jpeg:url,...more},Math.max(300,end-performance.now())).then(x=>x.file);
           const e={mark:n.head,file:await send(img.main,{circle:!!n.ink})};
           if(img.crop)try{e.crop=await send(img.crop,{circle:true,crop:true})}catch(x){}
           if(!open)return; 
@@ -4627,7 +4657,7 @@ const stills=(()=>{
 })();
 
 /* ==========================================================================
-   Folder mode: language switch, live updates and done marks
+   Folder mode: language switch, live updates and the agent's replies
    ========================================================================== */
 {
   const zh=document.documentElement.lang.startsWith('zh'), other=zh?'en':'zh';
@@ -4666,8 +4696,6 @@ const stills=(()=>{
     o.ta.value=v;o.option=picked(o);o.inks=inks;
     if(inks.length)set(o.key+'.ink',JSON.stringify(inks));
   }
-  // The only await comes first: the timers below must run after the flow code has set up
-  const handled=(await ask('done',undefined,3000).catch(()=>({}))).done||[];
   setTimeout(()=>{
     const name=other==='zh'?String.fromCharCode(0x4e2d,0x6587):'English';
     const b=btn(name,()=>{
@@ -4692,11 +4720,28 @@ const stills=(()=>{
   };
   setTimeout(poll,0);setInterval(poll,2500);
 
+  const says=n=>`Agent 说：${n.reply||'改好了'}`;
+  // the coordinates of a circle are for the agent, not for the person who drew it
+  const quote=(box,text)=>{const s=flat(text.replace(/(?:［[^］]*］|\{(?:circle|line)[^}]*\})\s*/g,''));one('span',box).textContent=s.length>140?s.slice(0,140)+'…':s};
   plug({name:'folder',
+    // Clips rarely land all at once. Until someone touches the page or has notes on it, show what came in instead of asking.
+    incoming(){if(!activeAt&&!document.hidden&&!pending().some(filled))location.reload()},
     card(o){
       resume(o);
-      const mine=handled.filter(d=>d.card===o.id), quoted=one('.prior-quote',o.card);
-      if(mine.length&&quoted){const s=make('span','fixed');s.textContent='已改 '+mine.length+' 处';s.title=mine.map(d=>[d.target,d.time,d.reply||d.text].filter(Boolean).join('  ')).join('\n');quoted.append(s)}
+      const was=one('.prior-quote',o.el);if(!was)return;
+      quote(was,o.prior.text);
+      // pictures and scripts have no old clip to line up with, so the replies go under the quote
+      if(!o.takes?.length)void ask('prev',{id:o.id,version:o.version,clips:[]}).then(({done=[]})=>{for(const n of done)was.append(make('span','',says(n)+(done.length>1&&n.head?` (${n.head})`:'')))}).catch(()=>{});
+    },
+    quoted(L){
+      // a shot that moved to a card of its own took its notes along
+      const was=one('.bill .prior-quote',L.o.stage);
+      if(was&&L.R.decision)quote(was,L.R.decision);else was?.remove();
+      // what the agent said it changed, next to the note it answers
+      for(const q of L.P.flatMap(p=>p.lines?p.lines.map(l=>l.q):p.q)){
+        const head=q.label+(q.t===null?'':' '+clock(q.t)), d=(L.R.done||[]).find(n=>q.label?n.head===head:!n.head&&n.text.includes(q.text));
+        if(d)q.reply=says(d);
+      }
     }
   });
 }
@@ -4716,15 +4761,27 @@ const torch=(()=>{
 document.addEventListener('pointermove',e=>{if(!current)torch.to(e)},{passive:true});
 document.documentElement.addEventListener('pointerleave',()=>{if(!current)torch.rest()});
 window.addEventListener('resize',()=>{if(!current)torch.rest()});
+
+const PASS=/^(?:All good, keep going|Good, cut it in|Script approved|Use take \d+|都可以，往下走|顺，就这么接|这版剧本通过|用 ?\d+ ?号)$/, KEPT=/^[\[【][^\]】]*[\]】]\s*(?:Keep|通过)$/gm;
+const callOf=text=>{const rest=text.replace(KEPT,'').trim();return !rest||PASS.test(rest)?'ok':verdictOf(rest)==='no'?'no':'so'};
 function standby(){
   const got=items.length, box=make('div','lobby'), h=rise(make('h1'),got?"意见已存好":'片子都看完了');
-  box.append(h,make('p','',got?"意见已写进文件夹。放进新片，这里就能看。":'新片一上架，这里自己会亮。'));
-  const act=make('div','actions'), a=make('a','actionlink',"看全部意见");a.href="notes.html";act.append(a,btn('现在查一次',()=>location.reload(),'plain'));box.append(act);
+  const say_=make('p','','新片一上架，这里自己会亮。'), act=make('div','actions'), a=make('a','actionlink',"看全部意见");a.href="notes.html";
+  let line='';const tell=btn('复制一句给 Agent',()=>navigator.clipboard.writeText(line).then(()=>{tell.textContent='已复制'},()=>{say_.textContent=line}),'plain');tell.hidden=true;
+  act.append(tell,a);box.append(h,say_,act);
+  
+  if(got)void(async()=>{for(await wait(700);box.isConnected;await wait(2500))try{
+    const {receipt}=await ask('latest');if(!receipt)return;
+    const {status,read_with}=await ask('delivery/'+receipt), taken=status==='confirmed';
+    line='我的意见交了，读一下，照着改：'+read_with;tell.hidden=taken;
+    say_.textContent=taken?"Agent 已经拿到了。新片放进来，这里自己会亮。":'还没有 Agent 来取，跟它说一声。';
+    if(taken)return;
+  }catch(e){}})();
   const last=[...new Map([...past].reverse().map(x=>[x.at+x.id,x])).values()].slice(0,8), log=make('ol','log');let day='';
   for(const x of last){
-    const li=make('li'), g=sv('svg',{viewBox:'0 0 28 28',class:'mk','aria-hidden':'true'}), k=verdictOf(x.text), m=/^\d{4}-0?(\d+)-0?(\d+)\s+(\d\d:\d\d)/.exec(x.at), d=m?m[1]+' 月 '+m[2]+' 日':'';
-    for(const s of sign(k,14,14,10,10,x.text.length))g.append(sv('path',{d:brush(s,2.5)}));
-    const t=btn('',()=>{const on=li.classList.toggle('open');t.setAttribute('aria-expanded',String(on))},'what');t.setAttribute('aria-expanded','false');t.append(make('span','',flat(x.text)));
+    const li=make('li'), g=sv('svg',{viewBox:'0 0 28 28',class:'mk','aria-hidden':'true'}), k=callOf(x.text), m=/^\d{4}-0?(\d+)-0?(\d+)\s+(\d\d:\d\d)/.exec(x.at), d=m?m[1]+' 月 '+m[2]+' 日':'';
+    li.dataset.call=k;for(const s of sign(k,14,14,10,10,x.text.length))g.append(sv('path',{d:brush(s,2.5)}));
+    const t=btn('',()=>{const on=li.classList.toggle('open');t.setAttribute('aria-expanded',String(on))},'what');t.setAttribute('aria-expanded','false');t.append(make('span','',flat(x.text.replace(/(?:［[^］]*］|\{(?:circle|line)[^}]*\})\s*/g,''))));
     const at=make('time','',m?d+' '+m[3]:x.at);if(d!==day){li.classList.add('day');li.dataset.day=d;day=d}
     li.append(make('b','',nameplate(x.title||x.id)[0]),g,t,at);log.append(li);
   }
@@ -4751,7 +4808,7 @@ colBox.append(make('span','','每行'));
 for(const n of [1,2,3,4,5]){const b=btn(String(n),()=>setCols(n),'plain');b.dataset.n=n;b.title='每行放 '+n+' 张';colBox.append(b)}
 const helpBtn=btn('?',()=>keys(),'plain');helpBtn.title='键盘怎么用（?）';helpBtn.setAttribute('aria-label','键盘怎么用');
 topTools.append(index,colBox,pureBtn,copy,batch,archiveTop,helpBtn);
-const left=make('div','brand-group');left.append(brand,trail);top.append(left,nav,topTools);
+const left=make('div','brand-group'), whose=make('span','whose');whose.hidden=true;left.append(brand,whose,trail);top.append(left,nav,topTools);
 notice.hidden=true;notice.setAttribute('role','alert');
 
 const body=make('div','desk-body'), empty=make('section','empty'), history=make('details','reopen'), detail=make('details','detail'), activity=make('p','meta');
@@ -4806,7 +4863,9 @@ function keys(){
 keyCard.addEventListener('keydown',e=>{if(keyCard.open&&e.key!=='Tab'){e.preventDefault();e.stopPropagation();if(!e.metaKey&&!e.ctrlKey&&!e.altKey&&e.key!=='Shift')closeKeys()}});
 
 
-const pending=()=>items.filter(o=>!o.sent||o.editing||o.audit?.pending());
+const waiting=()=>items.filter(o=>!o.sent||o.editing||o.audit?.pending());
+
+const pending=()=>crews.lined(waiting().filter(o=>crews.sees(o.crew)));
 const filled=o=>o.ta.value.trim()!==''||!!o.audit?.changed();
 const ready=o=>!look&&!busy&&!stale&&!o.auditBlocked&&filled(o)&&(o.audit?o.audit.canPost():o.sent?.decision!==o.ta.value.trim());
 
@@ -4860,7 +4919,7 @@ function persist(o){
   update();
 }
 function label(o){
-  const name=x=>x.card.dataset.short||nameplate(x.title)[0], n=name(o), last=o.title.split(/\s*[·｜|]\s*/).at(-1);
+  const name=x=>crews.bare(x.card.dataset.short||'',x.said)||nameplate(x.title)[0], n=name(o), last=o.title.split(/\s*[·｜|]\s*/).at(-1);
   return n!==last&&items.some(x=>x!==o&&name(x)===n)?n+'　'+last:n; 
 }
 function update(){
@@ -4871,7 +4930,7 @@ function update(){
     const pick=picked(o), p=o.picks.find(x=>x.fill===pick), seal=!filled(o)?'':p?p.kind:'dot';
     if(o.tab&&o.tab.seal!==seal){const g=one('.mark',o.tab);o.tab.classList.toggle('done',!!seal);if(!seal)g.replaceChildren();else if(seal==='dot')g.replaceChildren(sv('circle',{cx:30,cy:-6,r:6}));else scrawl(g,sign(seal,30,30,26,24,o.index+3),4,o.tab.seal===undefined?0:380);o.tab.seal=seal}
     o.send.disabled=!ready(o);
-    word(o.sendLabel,look?'旧页回看':busy?'正在交':o.editing?'提交更正':'提交');o.send.classList.toggle('busy',busy);o.aside.classList.toggle('chosen',!!p);
+    word(o.sendLabel,look?'旧页回看':busy?'正在交':o.editing?'提交更正':crews.many?`交给${crews.name(o.crew,o.said)}`:'提交');o.send.classList.toggle('busy',busy);o.send.classList.toggle('toCrew',crews.many);o.aside.classList.toggle('chosen',!!p);
     word(o.sendHint,look?'不提交':p?.hint||(p&&units(p.text)<=16?p.text:'⌘ 回车'));
     o.next.hidden=list.length<2&&!o.editing;o.next.disabled=busy;
     word(o.next,o.editing?'取消':'下一份');
@@ -4887,6 +4946,7 @@ function update(){
     o.cues?.();o.updateScope?.();o.audit?.update();noted(o);autoGrow(o);
   }
   word(trail,current?current.title:'');looks();
+  whose.hidden=!crews.many||!current;if(!whose.hidden&&whose.dataset.crew!==(current.crew||'main')){whose.dataset.crew=current.crew||'main';whose.replaceChildren(crews.tag(current.crew,current.said))}
 }
 function step(o){
   if(o.editing){o.editing=false;render();return}
@@ -4905,6 +4965,30 @@ function contents(o){
   if(prompts)add('提示词'+(prompts>1?' '+prompts+' 段':''),one('.slip',o.card).closest('details.drawer,.paper')||one('.slip',o.card));
   if(!index.children.length&&o.stage&&flat(o.card.textContent).length>30)add('说明',o.card);
 }
+
+function lineUp(list,was){
+  nav.hidden=list.length<2;nav.replaceChildren();document.body.classList.toggle('many',list.length>1);
+  if(!current)return;
+  list.forEach((entry,i)=>{
+    entry.tab=btn('',()=>render(entry));entry.tab.append(make('b','',String(i+1)),make('span','',label(entry)));entry.tab.firstChild.append(sv('svg',{class:'mark',viewBox:'0 0 60 60',preserveAspectRatio:'none','aria-hidden':'true'}));entry.tab.title=entry.title;
+    if(crews.marks(entry.crew)){ 
+      const t=crews.tag(entry.crew,entry.said);t.classList.toggle('dot',!!i&&list[i-1].crew===entry.crew);entry.tab.prepend(t);entry.tab.classList.add('crewed');entry.tab.setAttribute('aria-label',t.textContent+' · '+label(entry));
+    }
+    entry.tab.setAttribute('aria-current',String(entry===current));nav.append(entry.tab);
+  });
+  each('tabs',list,was);
+}
+function handedIn(){
+  history.replaceChildren(make('summary','','刚才交的意见'));history.hidden=true;
+  for(const entry of items.filter(x=>x.sent&&!x.editing&&!x.audit?.pending()&&crews.sees(x.crew))){
+    history.hidden=false;
+    const row=make('div','prior-quote');
+    row.append(make('strong','',entry.title),make('span','',entry.sent.decision),btn('改这一条',()=>{
+      if(busy)return;entry.editing=true;entry.ta.value=entry.audit?.editText()??(get(entry.draft)||entry.sent.decision);render(entry);
+    },'plain'));
+    history.append(row);
+  }
+}
 function render(o){
   if(busy)return;
   endNote(true);
@@ -4915,43 +4999,30 @@ function render(o){
   current=list.includes(o)?o:list[0];
   empty.hidden=!!list.length;
   for(const entry of items)entry.el.hidden=entry!==current;
-  nav.hidden=list.length<2;nav.replaceChildren();history.replaceChildren(make('summary','','刚才交的意见'));
-  history.hidden=true;document.body.classList.remove('playing');
-  document.body.classList.toggle('staged',!!current?.stage);document.body.classList.toggle('waiting',!current);document.body.classList.toggle('many',list.length>1);
+  document.body.classList.remove('playing');
+  document.body.classList.toggle('staged',!!current?.stage);document.body.classList.toggle('waiting',!current);
+  lineUp(list,was);
   if(current) {
-    list.forEach((entry,i)=>{
-      entry.tab=btn('',()=>render(entry));entry.tab.append(make('b','',String(i+1)),make('span','',label(entry)));entry.tab.firstChild.append(sv('svg',{class:'mark',viewBox:'0 0 60 60',preserveAspectRatio:'none','aria-hidden':'true'}));entry.tab.title=entry.title;
-      entry.tab.setAttribute('aria-current',String(entry===current));nav.append(entry.tab);
-    });
-    each('tabs',list,was);
     if(!current.el.isConnected){body.append(current.el);deskSize.observe(current.aside)}
     if(scrollY>60)scrollTo(0,0);
     if(was!==current){measured=0;fieldSize.disconnect();fieldSize.observe(current.ta)}
     current.show?.();
     if(!current.stage){const p=current.pics.find(p=>p.im.complete&&p.im.naturalWidth);if(p)shineTo(p.im);else if(current.pics[0])current.pics[0].im.addEventListener('load',()=>{if(!current?.stage&&!activeNote)shineTo(current.pics[0].im)},{once:true});else each('backdrop')}
   } else {fieldSize.disconnect();standby()}
-  for(const entry of items.filter(x=>x.sent&&!x.editing&&!x.audit?.pending())){
-    history.hidden=false;
-    const row=make('div','prior-quote');
-    row.append(make('strong','',entry.title),make('span','',entry.sent.decision),btn('改这一条',()=>{
-      if(busy)return;entry.editing=true;entry.ta.value=entry.audit?.editText()??(get(entry.draft)||entry.sent.decision);render(entry);
-    },'plain'));
-    history.append(row);
-  }
-  contents(current);update();scrolled();
+  handedIn();contents(current);update();scrolled();
   if(was!==current){if(was)each('hide',was);if(current)each('show',current)}
   desk();each('rendered',current,was);
 }
 async function copyDrafts(){
-  const text=pending().filter(filled).map(o=>o.title+'\n'+(o.audit?.copy()??o.ta.value.trim())).join('\n\n');
+  const text=pending().filter(filled).map(o=>o.titled+'\n'+(o.audit?.copy()??o.ta.value.trim())).join('\n\n');
   try{await navigator.clipboard.writeText(text);say('已复制意见文字（还没提交）')}
   catch(e){const p=make('dialog','plainbox'),area=make('textarea');area.value=text;area.readOnly=true;
     p.append(area,btn('关闭',()=>p.close()));shell.append(p);p.showModal();area.select();}
 }
-function invalidate(){
-  stale=true;each('stale');update();say("这张卡的文件变了。请先复制意见，再点「加载新片」。",true,true);
+function invalidate(why){
+  stale=true;each('stale');update();say(why||turned('card_changed').no,true,true);
 }
-async function followReceipt(id,el){
+async function followReceipt(id,el,who=''){
   const label={started:'，制片已开工',queued:'，制片在忙，排在下一轮',
     confirmed:'，制片收到了',duplicate:'，相同意见已通知过',
     held:'，等制片确认后自动送达',retry:'，正在重连制片',
@@ -4962,78 +5033,135 @@ async function followReceipt(id,el){
     try{
       const {status}=JSON.parse(await read('api/delivery/'+id));
       if(!el.isConnected)return;
-      if(label[status])el.textContent=label[status];
+      if(label[status])el.textContent=(who?'，'+who:'')+label[status];
       if(['started','queued','confirmed','duplicate','attention'].includes(status))return;
     }catch{}
   }
 }
+
+const parties=rows=>{const m=new Map();for(const o of rows)m.set(o.crew,[...(m.get(o.crew)||[]),o]);return [...m.values()]};
+
+const slips=()=>{const now=parse(get(prefix+'ops')),old=parse(get(prefix+'op'));return Array.isArray(now)?now.filter(x=>x?.want&&x.op):old?.want&&old.op?[old]:[]};
+function slipFor(want){
+  const all_=slips(),had=all_.find(x=>x.want===want),op=had?.op||crypto.randomUUID();
+  if(!had)set(prefix+'ops',JSON.stringify([...all_,{want,op}].slice(-12)));
+  set(prefix+'op',null);return op;
+}
+const slipDone=want=>{const rest=slips().filter(x=>x.want!==want);set(prefix+'ops',rest.length?JSON.stringify(rest):null)};
+
+const turned=(error,since)=>({
+  card_changed:{old:true,no:"这张卡的文件变了。请先复制意见，再点「加载新片」。"},
+  card_gone:{old:true,no:'这张卡制片已经撤下了，没有交出去。写了的话先点右上角「复制意见」'},
+  card_twice:{old:true,no:'台上有两张卡用了同一个编号，没有交出去。请让制片重新上一次，写了的话先点右上角「复制意见」'},
+  card_misread:{no:"这张卡的版号和收件服务算的对不上，没有交出去。意见还在框里"},
+  desk_busy:{no:since>60?"上次换片没换完，没有交出去。意见还在框里":'制片正在换片，没有交出去。意见还在框里，过一会儿再交'},
+  desk_unreadable:{no:'待审页这会儿读不出来，没有交出去。意见还在框里，过一会儿再交'},
+  not_recorded:{no:'没写进收件记录，硬盘可能满了。意见还在框里'},
+  op_reused:{no:'没有交成，意见还在框里，再交一次就好'},
+})[error]||{no:'没收到完整回执。意见还在框里，再交一次不会重复'};
+
+
+async function hand(rows,data,words){
+  let posted=false;
+  try{
+    const page=await source();
+    // Only block if a card being sent was changed; new cards added elsewhere don't matter
+    if(!valid(page)||!sameCards(page,rows)||!sameLabels(page,rows)||rows.some(o=>get(o.receipt)!==((o.sent&&JSON.stringify(o.sent))||null)))return turned('card_changed');
+    
+    const latest=parse(await read('api/latest'));
+    if(!Array.isArray(latest?.items))throw Error('收件箱无法读取');
+    const repeated=data.every((d,i)=>latest.items.some(t=>t.id===d.id&&t.decision===d.decision&&t.review_version===d.review_version&&
+      (!d.credit_approval||rows[i].credit?.same(t,d))&&(!d.audit_review||rows[i].audit?.same(t,d))));
+    let got=repeated?{stamp:latest.submitted_at,receipt:latest.receipt}:null;
+    if(!got)for(const x of extras)if(x.received&&(got=await x.received(latest,rows,data)))break;
+    if(got?.old)return got;
+    let {stamp,receipt}=got||{};
+    if(!got){
+      if(!data.some(d=>d.credit_approval))await Promise.race([Promise.allSettled(extras.filter(x=>x.pack).map(async x=>x.pack(rows,data))),wait(2500)]); // Screenshots and backups: attached if they make it in time, never delaying the send
+      const want=JSON.stringify(data.map(d=>[d.id,d.review_version,d.decision,...(d.credit_approval?[d.credit_approval.quote_id]:[]),...(d.audit_review?[d.audit_review]:[])])), op=slipFor(want), body=JSON.stringify({items:data,op,page:await sha(page.said)});
+      let r,res;posted=true;
+      for(const from=performance.now();;){
+        r=await fetch('api/submit',{method:'POST',headers:{'Content-Type':'application/json'},body,signal:AbortSignal.timeout(10000)});
+        res=await r.json();
+        if(res?.error!=='desk_busy'||res.since>60||performance.now()-from>7000)break;
+        await wait(2000); 
+      }
+      if(res?.error){if(res.error==='op_reused')slipDone(want);return turned(res.error,res.since)}
+      if(!r.ok||res.ok!==true||res.count!==rows.length||!res.submitted_at)throw Error('没有完整回执');
+      stamp=res.submitted_at;receipt=res.receipt;slipDone(want);each('sent',rows,data,res);
+    }
+    let recorded=true;
+    rows.forEach((o,i)=>{
+      o.credit?.forget();o.sent={at:stamp,decision:data[i].decision};if(data[i].audit_review)o.sent.audit=data[i].audit_review;o.editing=false;
+      if(set(o.receipt,JSON.stringify(o.sent))){
+        if((get(o.draft)||'').trim()===words[i]){set(o.draft,null);set(o.key+'.ink',null)}
+        const old=get(prefix+'last.'+o.id);if(old){if(old!==o.draft&&o.fromOld)set(old,null);set(prefix+'last.'+o.id,null)}
+        set(prefix+'at.'+o.id,null);if(o.fromOld||get(o.legacy)===o.sent.decision)set(o.legacy,null);
+      }else recorded=false;
+      past.push({id:o.id,title:o.title,text:data[i].decision,at:stamp,version:o.version,receipt,crew:o.crew,work:o.work,said:o.said,frames:data[i].frames,marks:data[i].marks,clips:data[i].clips,credit:data[i].credit_approval,audit:data[i].audit_review});
+      o.audit?.received(data[i],stamp);
+    });
+    return {page,stamp,receipt,repeated:!!got,recorded};
+  }catch(e){
+    return posted?turned():{no:"没连上圈片，意见还在框里"};
+  }
+}
+
 async function submit(rows,intent){
   if(!intent&&rows.length===1&&rows[0].audit)return rows[0].audit.main(); 
   if(look||busy||stale||activeNote||room||!rows.length||rows.some(o=>!ready(o)&&!o.audit?.allows(intent)))return;
   if(rows.length>1&&rows.some(o=>o.audit))return;
   if(rows.some(o=>o.hearPending?.())){say('最后一句还在认，等字出来再交');return}
-  const data=rows.map(o=>({id:o.id,title:o.title,decision:o.ta.value.trim(),review_version:o.version}));
-  const originals=data.map(d=>d.decision);
+  const data=rows.map(o=>({id:o.id,title:o.titled,decision:o.ta.value.trim(),review_version:o.version,...o.owner}));
+  const words=data.map(d=>d.decision);
   
   if(rows[0].audit){
     if(!rows[0].audit.apply(intent,data[0]))return;
   }else if(intent){if(rows.length!==1||!rows[0].credit?.apply(intent,data[0]))return}
   else if(extras.some(x=>x.beforeSubmit?.(rows)))return;
   busy=true;update();
-  let posted=false;
+  const done=[],back=[];
   try{
-    const newDoc=await source();
-    // Only block if a card being sent was changed; new cards added elsewhere don't matter
-    if(!valid(newDoc)||!sameCards(newDoc,rows)||!sameLabels(newDoc,rows)){invalidate();return}
-    if(rows.some(o=>get(o.receipt)!==((o.sent&&JSON.stringify(o.sent))||null))){invalidate();return}
-    const latest=parse(await read('api/latest'));
-    if(!Array.isArray(latest?.items))throw Error('收件箱无法读取');
-    for(const x of extras)if(x.conflict&&await x.conflict(latest,rows,data))return;
-    const repeated=data.every((d,i)=>latest.items.some(t=>t.id===d.id&&t.decision===d.decision&&t.review_version===d.review_version&&
-      (!d.credit_approval||rows[i].credit?.same(t,d))&&(!d.audit_review||rows[i].audit?.same(t,d))));
-    let stamp=latest.submitted_at, receipt=latest.receipt;
-    if(!repeated){
-      if(!data.some(d=>d.credit_approval))await Promise.race([Promise.allSettled(extras.filter(x=>x.pack).map(async x=>x.pack(rows,data))),wait(2500)]); // Screenshots and backups: attached if they make it in time, never delaying the send
-      posted=true;
-      const want=JSON.stringify(data.map(d=>[d.id,d.review_version,d.decision,...(d.credit_approval?[d.credit_approval.quote_id]:[]),...(d.audit_review?[d.audit_review]:[])])), last=parse(get(prefix+'op')), op=last?.want===want?last.op:crypto.randomUUID();set(prefix+'op',JSON.stringify({want,op}));
-      const r=await fetch('api/submit',{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({items:data,op}),signal:AbortSignal.timeout(10000)});
-      const res=await r.json();
-      if(!r.ok||res.ok!==true||res.count!==rows.length||!res.submitted_at)throw Error('没有完整回执');
-      stamp=res.submitted_at;receipt=res.receipt;set(prefix+'op',null);each('sent',rows,data,res);
+    for(const party of parties(rows)){
+      const own=party.map(o=>rows.indexOf(o)),r=await hand(party,own.map(i=>data[i]),own.map(i=>words[i]));
+      (r.no?back:done).push({...r,rows:party,who:crews.name(party[0].crew)});
     }
-    let recorded=true;
-    rows.forEach((o,i)=>{
-      o.credit?.forget();o.sent={at:stamp,decision:data[i].decision};if(data[i].audit_review)o.sent.audit=data[i].audit_review;o.editing=false;
-      if(set(o.receipt,JSON.stringify(o.sent))){
-        if((get(o.draft)||'').trim()===originals[i]){set(o.draft,null);set(o.key+'.ink',null)}
-        const old=get(prefix+'last.'+o.id);if(old){if(old!==o.draft&&o.fromOld)set(old,null);set(prefix+'last.'+o.id,null)}
-        set(prefix+'at.'+o.id,null);if(o.fromOld||get(o.legacy)===o.sent.decision)set(o.legacy,null);
-      }else recorded=false;
-      past.push({id:o.id,title:o.title,text:data[i].decision,at:stamp,version:o.version,receipt,frames:data[i].frames,marks:data[i].marks,clips:data[i].clips,credit:data[i].credit_approval,audit:data[i].audit_review});
-      o.audit?.received(data[i],stamp);
-    });
+    const old=back.find(b=>b.old), why=!back.length?'':!done.length?(old||back[0]).no:back.map(b=>`${b.who}的 ${b.rows.length} 条没交成：${b.no}`).join('。');
+    if(!done.length){
+      if(old)invalidate(why);else say(why,false,true);
+      return;
+    }
     current?.pause?.();
     await drop2();
     // Nothing left and new cards just arrived: go straight to them
-    if(sig(newDoc)!==signature && !pending().length){location.reload();return}
-    const other=pending().includes(current)?current:null;
-    busy=false;render(other);document.body.classList.add('opening');void raise(620);
-    say((repeated?'这批意见已收到，没有重复提交':'已提交 '+stamp.slice(11,16))+
+    if(sig(done.at(-1).page)!==signature && !pending().length){location.reload();return}
+    
+    const rest=pending(),next=rest.includes(current)?current:rest.find(o=>o.crew===done[0].rows[0].crew)||null;
+    busy=false;render(next);document.body.classList.add('opening');void raise(620);
+    const stamp=done.at(-1).stamp.slice(11,16);
+    say((done.every(d=>d.repeated)?'这批意见已收到，没有重复提交':'已提交 '+stamp)+
+       (crews.many?'，'+done.map(d=>rows.length>1?`${d.who} ${d.rows.length} 条`:`给${d.who}`).join('、'):'')+
        (rows.length===1?(rows[0].credit?.ack(data[0])||rows[0].audit?.ack(data[0])||''):'')+
        (pending().length?`，还有 ${pending().length} 条待看`:'')+
-       (!recorded?'。浏览器存不下回执':''),false,true);
-    if(/^[0-9a-f]{32}$/.test(receipt)){
+       (done.some(d=>!d.recorded)?'。浏览器存不下回执':'')+(why?'。'+why:''),false,true);
+    for(const d of done)if(/^[0-9a-f]{32}$/.test(d.receipt)){
       const ack=make('span','','');notice.append(ack);
-      void followReceipt(receipt,ack);
+      void followReceipt(d.receipt,ack,done.length>1?d.who:'');
     }
-    clearTimeout(toastTimer);toastTimer=setTimeout(hush,16000);
+    if(old){stale=true;each('stale');update();notice.append(btn('加载新片',()=>location.reload(),'plain'));return} 
+    clearTimeout(toastTimer);if(!why)toastTimer=setTimeout(hush,16000);
   } catch(e) {
-    say(posted?'没收到完整回执。意见还在框里，再交一次不会重复':"没连上圈片，意见还在框里",false,true);
+    console.error(e);say(done.length?'意见已经收到，页面没跟上，请重新载入':"没连上圈片，意见还在框里",!!done.length,true);
   } finally {busy=false;update()}
 }
 
-const baseline=doc=>JSON.stringify([sig(doc),cardsOf(doc).map(c=>[c.dataset.creditQuote,c.dataset.audit]),one('header',doc)?.textContent.trim()]);
+const baseline=doc=>{
+  const {good,bad}=stand(doc);
+  return JSON.stringify([sig(doc),good.map(c=>[c.dataset.creditQuote,c.dataset.audit,c.dataset.crewId,c.dataset.workId]),bad.map(x=>[x.why,fpStr(x.c)]),one('header',doc)?.textContent.trim()]);
+};
+
+const fresh=doc=>cardsOf(doc).filter(c=>wasMap.get(c.dataset.id)!==sheetKey(c)).map(c=>({id:crews.idOf(c.dataset.crewId),name:crews.name(crews.idOf(c.dataset.crewId),flat(c.dataset.crewName||''))}));
+const namesOf=from=>[...new Set(from.map(x=>x.name))].join('、');
 const snapshot=baseline(doc);
 // The short "what to look for" line becomes the note box placeholder instead of repeating; nothing else to show, no extra screen
 for(const o of items){
@@ -5045,7 +5173,7 @@ for(const o of items){
     if((hint||!said)&&!flat(rest.textContent)&&!one('img,canvas,table,audio',rest)){o.card.hidden=true;if(o.prior){const q=one('.prior-quote',o.card);if(q)one('.bill',o.stage).append(q)}}
   }else{
     const [big,small]=nameplate(o.title), plate=make('div','plate'), t=rise(make('h1'),big);plate.style.setProperty('--len',Math.max(4,units(big)/2));plate.append(t);if(small)plate.append(make('p','',small));if(o.acts)plate.append(o.acts);
-    if(h&&flat(h.textContent)===flat(o.title))h.replaceWith(plate);else o.card.prepend(plate);
+    if(h&&crews.bare(flat(h.textContent),o.said)===flat(o.title))h.replaceWith(plate);else o.card.prepend(plate);
   }
   o.ta.placeholder=look?'这是旧页回看，写了不会提交':o.audit?.hint()||hint||(o.stage?"写下意见，或在画面上圈出来":"写下意见");
 }
@@ -5106,18 +5234,26 @@ for(const e of ['fullscreenchange','webkitfullscreenchange'])document.addEventLi
 window.addEventListener('resize',()=>{fitGlow();if(current){autoGrow(current);desk()}drawBig()});
 document.addEventListener('focusin',e=>{if(current&&e.target===current.ta)autoGrow(current)});
 document.addEventListener('focusout',e=>{if(current&&e.target===current.ta)setTimeout(()=>autoGrow(current),60)});
-window.addEventListener('beforeunload',e=>{if(busy||pending().some(o=>o.dirty||o.audit?.unsaved())){e.preventDefault();e.returnValue=''}});
+window.addEventListener('beforeunload',e=>{if(busy||waiting().some(o=>o.dirty||o.audit?.unsaved())){e.preventDefault();e.returnValue=''}});
 window.addEventListener('storage',e=>{ 
   const o=items.find(o=>o.receipt===e.key);if(!o||look)return;
   const done=parse(e.newValue), mine=o.ta.value.trim();
   if(o.audit&&o.audit.otherWindow(done))return;
-  if(!done||!mine||mine===done.decision){if(!items.some(x=>x!==o&&pending().includes(x)&&x.dirty))location.reload();return}
+  if(!done||!mine||mine===done.decision){
+    
+    if(done&&o!==current){
+      o.sent=done;o.editing=false;past.push({id:o.id,title:o.title,text:done.decision,at:done.at,version:o.version,receipt:'',crew:o.crew,work:o.work,said:o.said,audit:done.audit});
+      if(crews.sees(o.crew)){lineUp(pending(),current);handedIn();update()}
+      each('elsewhere',o);return;
+    }
+    if(!waiting().some(x=>x!==o&&x.dirty))location.reload();return;
+  }
   o.sent=done;o.editing=true;set(o.draft,o.ta.value);render(current);
   say('这张卡刚在另一个窗口交过了。你这边写的还在，要交就算更正',false,true);
 });
 
 async function check(){
-  if(look||checking||busy||stale)return;
+  if(look||study||checking||busy||stale)return;
   checking=true;
   try{
     const next=await source();
@@ -5127,7 +5263,7 @@ async function check(){
     if(baseline(next)!==snapshot){
       each('incoming',next);
       if(document.hidden){document.title='● 新片到了 '+BRAND;return} // You're on another tab: only mark the tab title, switch when you return
-      const watchList=pending().filter(o=>o===current||filled(o));
+      const watchList=pending().filter(o=>o===current||filled(o)&&o.crew===current?.crew); 
       if(!pending().length&&!items.some(o=>o.dirty)&&!activeNote&&!dialog.open&&!room&&!history.open&&!extras.some(x=>x.dirty?.())){
         location.reload();
       }else if(!sameCards(next,watchList)){
@@ -5135,7 +5271,8 @@ async function check(){
       }else if(sig(next)!==signature && !newCardHinted){
         newCardHinted=true;
         document.title='● 新片到了 '+BRAND;
-        if(!extras.some(x=>x.tells?.()))say('新一条镜头已上架。手上这条照常说、照常交，交完自动切过去',true,true); 
+        const from=fresh(next),other=from.length&&from.every(x=>x.id!==current?.crew);
+        if(!extras.some(x=>x.tells?.()))say(crews.many&&other?`${namesOf(from)}来了新片。手上这条照常说、照常交，不着急换`:'新一条镜头已上架。手上这条照常说、照常交，交完自动切过去',true,true); 
       }
     }
   }catch(e){each('checked',false)}finally{checking=false}

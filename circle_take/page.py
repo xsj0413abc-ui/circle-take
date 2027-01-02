@@ -63,9 +63,9 @@ def render(cards, fid):
                 for c in cards if c.scene.lower() in names for f in c.images][:24]
         refs = attr(json.dumps(cast, ensure_ascii=False))
         main = "".join(
-            '<article class="card" data-id="%s" data-title="%s" data-short="%s" data-version="%s" data-cast="%s"><div><h2>%s</h2>%s</div>'
+            '<article class="card" data-id="%s" data-title="%s" data-short="%s" data-version="%s" data-prev="%s" data-answered="%s" data-cast="%s"><div><h2>%s</h2>%s</div>'
             '<div class="decision-box"><div class="quick-row">%s</div><textarea></textarea></div></article>'
-            % (attr(c.id), attr(c.title), attr(c.short), c.version, "[]" if c.scene.lower() in names else refs, escape(c.title), body_for(c), "".join(picks_for(c)))
+            % (attr(c.id), attr(c.title), attr(c.short), c.version, attr(c.prev), c.answered, "[]" if c.scene.lower() in names else refs, escape(c.title), body_for(c), "".join(picks_for(c)))
             for c in cards)
     return ('<!doctype html><html><head><meta charset="utf-8"><title>Circle Take</title></head>'
             '<body data-folder="%s"><header><h1>Circle Take</h1></header><main>%s</main></body></html>' % (fid, main))

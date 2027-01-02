@@ -1,4 +1,3 @@
-""
 import struct
 from collections import Counter
 
@@ -9,13 +8,11 @@ CACHE = {}
 
 
 def snap(fps, tol=2e-4):
-    ""
     best = min(STANDARD, key=lambda s: abs(s - fps))
     return best if abs(best - fps) <= best * tol else fps
 
 
 def uneven(gaps, slack):
-    ""
     gaps = gaps[:-1] if len(gaps) > 2 else gaps
     if not gaps:
         return False
@@ -25,7 +22,6 @@ def uneven(gaps, slack):
 
 # ---------------------------------------------------------------- mp4 / mov
 def boxes(data, a=0, b=None):
-    ""
     b = len(data) if b is None else b
     while a + 8 <= b:
         size, kind = struct.unpack_from(">I4s", data, a)
@@ -54,7 +50,6 @@ def child(data, a, b, *path):
 
 
 def top_boxes(f, size):
-    ""
     moov, moofs, pos, total = None, [], 0, 0
     while pos + 8 <= size:
         f.seek(pos)
@@ -86,7 +81,6 @@ def top_boxes(f, size):
 
 
 def times(data, a, kind):
-    ""
     ver = data[a]
     if ver == 1:
         return struct.unpack_from(">IQ", data, a + 20)
@@ -227,7 +221,6 @@ def mp4(f, size):
 
 # ---------------------------------------------------------------- webm / mkv
 def vint(f, keep_marker):
-    ""
     first = f.read(1)
     if not first:
         return None, 0
@@ -252,7 +245,6 @@ def uint(b):
 
 def flt(b):
     return struct.unpack(">d" if len(b) == 8 else ">f", b)[0] if len(b) in (4, 8) else 0.0
-
 
 
 INTO = {0x18538067, 0x1549A966, 0x1654AE6B, 0xAE, 0xE0, 0x1F43B675, 0xA0}

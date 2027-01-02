@@ -197,7 +197,7 @@ def main(argv=None):
         if not subs:
             if a.json:
                 print_notes(folder, [], True)
-            print("No notes yet. Run the same command again to keep waiting.", file=sys.stderr)
+            print("No notes yet. Any sent later are kept for the next wait.", file=sys.stderr)
             return 3
         print_notes(folder, subs, a.json)
         return 0

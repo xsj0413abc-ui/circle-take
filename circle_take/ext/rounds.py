@@ -1,4 +1,3 @@
-""
 import hashlib
 import json
 import os
@@ -17,9 +16,7 @@ HEX = re.compile(r"^[0-9a-f]{32}$")
 CN = {c: i for i, c in enumerate("零一二三四五六七八九")}
 
 
-
 def number(s):
-    ""
     if s.isdigit():
         return int(s)
     a, ten, b = s.partition("十")
@@ -31,14 +28,21 @@ SHOT = re.compile(r"(?<![A-Za-z0-9])S0*(\d{1,3})(?:-0*(\d{1,2}))?([A-Z])?(?![A-Z
 CUT = re.compile(r"(?<![\d.\-])(\d{1,2})-(\d{1,2})([A-Z])?(?![\d\-])")
 PLAIN = re.compile("^(?:本?场|预演|整片|整段|全片|连看|关键帧|样片|小样|片子|视频|片段\\s*\\d*)*(?:原速|慢速|倍速|连看|试看)?$")
 TAKE = re.compile("^(?:接起来看\\s*)?(\\d{1,2})\\s*号")
+EPISODE = re.compile("第\\s*(?:\\d+|[一二三四五六七八九十]+)\\s*集")
 UNIT = re.compile("第\\s*(\\d+|[一二三四五六七八九十]+)(?:\\s*[-–—~～至到]\\s*(\\d+|[一二三四五六七八九十]+))?\\s*(集|段|场|镜|条)")
 NOISE = re.compile("\\d{3,4}\\s*[pP]\\d*|\\b[24][kK]\\b|[vVrR]\\d+(?:\\.\\d+)*|\\d+\\.\\d+|第\\s*[一二三四五六七八九十\\d]+\\s*[版剪轮稿]|[（(][^（）()]*[）)]|"
                    "直出|原片|终版|定稿|返修版?|重拍版?|修复版?|修过|改过|新版|旧版|[\\s_·｜|:：、，,.\\-–—「」《》]+")
 
 
+EP = re.compile("(?<![A-Za-z0-9])(?:EP[\\s._\\-]*|E(?=\\d{1,3}[\\s._\\-]*S\\d))0*(\\d{1,3})(?!\\d)(?:\\s*[-–—~～至到]\\s*EP\\s*0*(\\d{1,3})(?!\\d))?", re.I)
+
+
+def tidy(s):
+    return EP.sub(lambda m: "第%s集" % "-".join(filter(None, m.groups())), s).replace("_", " ")
+
+
 def shot(name):
-    ""
-    s = name.replace("_", " ")
+    s = tidy(name)
     if RANGE.search(s):
         return ""
     m = SHOT.search(s)
@@ -49,26 +53,24 @@ def shot(name):
 
 
 def bare(s):
-    ""
     return NOISE.sub("", s).lower()
 
 
 def words(name):
-    ""
-    s = name.replace("_", " ")
+    s = EPISODE.sub(" ", tidy(name))
     return bare(TAKE.sub("", CUT.sub("", SHOT.sub("", s, 1), 1)))
 
 
 def keys(name):
-    ""
     k = shot(name)
     if k:
         return True, k
     m = TAKE.match(name)
     if m:
         return False, "#" + m[1]
+    name = EPISODE.sub(" ", tidy(name))
     m = UNIT.search(name)
-    if m and not m[2] and m[3] != "集":
+    if m and not m[2]:
         return False, "第%d%s" % (number(m[1]), m[3])
     b = bare(name)
     return False, "=" + b if len(b) > 1 and not PLAIN.match(b) else ""
@@ -80,21 +82,29 @@ def works(title):
 
 def units(title):
     out = {}
-    for a, b, kind in UNIT.findall(title):
+    for a, b, kind in UNIT.findall(tidy(title)):
         a = number(a)
         out.setdefault(kind, set()).update(range(a, (number(b) if b else a) + 1))
     return out
 
 
 def core(title):
-    return bare(UNIT.sub(lambda m: "第%s%s" % (number(m[1]), m[3]), title))
+    return bare(UNIT.sub(lambda m: "第%s%s" % (number(m[1]), m[3]), tidy(title)))
+
+
+def episode(name, title=""):
+    e = units(name).get("集") or units(title).get("集") or ()
+    return min(e) if len(e) == 1 else None
+
+
+def clash(a, b):
+    return a is not None and b is not None and a != b
 
 
 LABEL = re.compile("[【\\[]([^【】\\[\\]\\n]+?)(?: \\d+:\\d\\d\\.\\d\\d)?[】\\]]")
 
 
 def labels(text):
-    ""
     out = []
     for n in LABEL.findall(text):
         if not re.match("(?:图|Frame) \\d+", n) and n not in out:
@@ -107,34 +117,38 @@ def labels(text):
 
 
 def fits(cur, row):
-    ""
-    a, b = works(row["title"]), works(cur["title"])
-    if bool(a) != bool(b) or not (a <= b or b <= a):
+    sure = bool(cur["work"] and row["work"])
+    if sure and cur["work"] != row["work"]:
         return False
+    a, b = works(row["title"]), works(cur["title"])
+    if not sure and (bool(a) != bool(b) or not (a <= b or b <= a)):
+        return False
+    names, mine = [c["name"] for c in row["clips"]], cur["names"]
     ua, ub = units(row["title"]), units(cur["title"])
+    for u, ns in ((ua, names), (ub, mine)):
+        e = {episode(n) for n in ns}
+        if "集" not in u and e and None not in e:
+            u["集"] = e
     if any(k in ub and not (ua[k] & ub[k]) for k in ua):
         return False
     alike = core(row["title"]) == core(cur["title"]) and len(core(cur["title"])) > 3
-    if not a and not alike:
+    if not sure and not a and not alike:
         return False
-    names, mine = [c["name"] for c in row["clips"]], cur["names"]
-    new = [keys(n) for n in mine]
+    marks = lambda ns, title: {(*keys(n), episode(n, title)) for n in ns if keys(n)[1]}
+    both = lambda hard: {k for ok, k, e in old if ok == hard and any(p == ok and j == k and not clash(e, f) for p, j, f in new)}
+    new = marks(mine, cur["title"])
     if not names:
         said = labels(row["decision"])
-        hard = {shot(n) for n in said} - {""}
-        hit = hard & {k for ok, k in new if ok}
-        return bool(hard) and len(hit) >= max(1, .6 * len(hard)) and (len(hit) > 1 or any(n in mine for n in said))
-    old = [keys(n) for n in names]
-    A, B = {k for ok, k in old if ok}, {k for ok, k in new if ok}
-    hit = A & B
-    if hit and len(hit) >= .6 * min(len(A), len(B)):
-        return len(hit) > 1 or alike or (a == b and set(ua) == set(ub))
-    if A and B and not hit and not ({k for ok, k in old if not ok} & {k for ok, k in new if not ok}):
-        return False
-    soft = ({k for ok, k in old if not ok} & {k for ok, k in new if not ok}) - {""}
+        old = {x for x in marks(said, row["title"]) if x[0]}
+        hard = {k for _, k, _ in old}
+        return bool(hard) and len(both(True)) >= max(1, .6 * len(hard)) and (len(both(True)) > 1 or any(n in mine for n in said))
+    old = marks(names, row["title"])
+    hit, soft = both(True), both(False)
+    if hit and len(hit) >= .6 * min(len({k for ok, k, _ in side if ok}) for side in (old, new)):
+        return len(hit) > 1 or alike or ((sure or a == b) and set(ua) == set(ub))
     if any(k[0] == "#" for k in soft):
         soft = soft if alike else set()
-    return bool(soft) and (alike or a == b and ua == ub and (len(ub) > ("集" in ub) or any(k[0] == "=" for k in soft)))
+    return bool(soft) and (alike or (sure or a == b) and ua == ub and (len(ub) > ("集" in ub) or any(k[0] == "=" for k in soft)))
 
 
 def register(app):
@@ -143,8 +157,11 @@ def register(app):
     history = app.base / ".circle-take/history.jsonl"
     lock, desk, prints, seen, lines, todo = threading.Lock(), threading.Lock(), {}, {}, {}, []
 
+    def mine_of(r):
+        who = r.get("crew") or ""
+        return "" if who == "main" else who
+
     def rows_of(path):
-        ""
         try:
             st = path.stat()
         except OSError:
@@ -179,7 +196,6 @@ def register(app):
         return prints[k]
 
     def kept(path):
-        ""
         p = app.base / path if path else None
         return p if p and store in p.parents and p.is_file() and not p.is_symlink() else None
 
@@ -228,9 +244,10 @@ def register(app):
                         print("Skipping revision: ", row["name"], type(e).__name__, e, file=sys.stderr, flush=True)
                     clips.append(row)
                 if clips:
-                    out.append({"receipt": record["receipt"], "at": record["submitted_at"], "id": it["id"], "title": it.get("title", ""),
-                                "version": it.get("review_version", ""), "clips": clips,
-                                "marks": it["marks"] if isinstance(it.get("marks"), list) else [], "decision": it["decision"]})
+                    out.append(dict({"receipt": record["receipt"], "at": record["submitted_at"], "id": it["id"], "title": it.get("title", ""),
+                                     "version": it.get("review_version", ""), "clips": clips,
+                                     "marks": it["marks"] if isinstance(it.get("marks"), list) else [], "decision": it["decision"]},
+                                    **({"crew": it["crew_id"], "work": it["work_id"]} if it.get("crew_id") else {})))
             if not out:
                 return
             index.parent.mkdir(parents=True, exist_ok=True)
@@ -242,21 +259,24 @@ def register(app):
             sweep()
 
     def sweep():
-        ""
-        order, use = [], {}
+        order, use = {}, {}
         for r in rows_of(index):
-            if r.get("receipt") not in order:
-                order.append(r.get("receipt"))
+            rid, mine = (mine_of(r), r.get("receipt")), order.setdefault(mine_of(r), [])
+            if rid not in mine:
+                mine.append(rid)
             for c in r.get("clips") or []:
                 if c.get("kept"):
-                    use[c["kept"]] = r.get("receipt")
-        total, keepers = 0, set()
-        for i, rid in enumerate(reversed(order)):
-            size = sum(p.stat().st_size for p in (kept(k) for k, u in use.items() if u == rid) if p)
-            total += size
-            if i and (i >= ROUNDS or total > BYTES):
-                break
-            keepers.add(rid)
+                    use[c["kept"]] = rid
+        size = {}
+        for k, rid in use.items():
+            p = kept(k)
+            size[rid] = size.get(rid, 0) + (p.stat().st_size if p else 0)
+        order = {who: mine[-ROUNDS:] for who, mine in order.items()}
+        held = {who: sum(size.get(rid, 0) for rid in mine) for who, mine in order.items()}
+        while sum(held.values()) > BYTES and any(len(mine) > 1 for mine in order.values()):
+            who = max((w for w in order if len(order[w]) > 1), key=held.get)
+            held[who] -= size.get(order[who].pop(0), 0)
+        keepers = {rid for mine in order.values() for rid in mine}
         for path, rid in use.items():
             p = kept(path)
             if rid not in keepers and p and HEX.match(p.parent.name) and p.parent.parent == store:
@@ -270,21 +290,20 @@ def register(app):
 
 
     def rounds():
-        ""
         out, got = [], set()
         for r in rows_of(index):
             got.add((r.get("receipt"), r.get("id")))
-            out.append(r)
+            out.append(dict(r, crew=mine_of(r), work=r.get("work") or ""))
         for rec in rows_of(history):
             for it in rec.get("items") or []:
                 if isinstance(it, dict) and (rec.get("receipt"), it.get("id")) not in got and str(it.get("decision") or "").strip():
                     out.append({"receipt": rec.get("receipt") or "", "at": str(rec.get("submitted_at") or ""), "id": str(it.get("id") or ""),
                                 "title": str(it.get("title") or ""), "version": str(it.get("review_version") or ""), "clips": [], "marks": [],
-                                "decision": str(it["decision"])})
+                                "decision": str(it["decision"]), "crew": mine_of({"crew": it.get("crew_id")}), "work": str(it.get("work_id") or "")})
         return sorted(out, key=lambda r: r["at"], reverse=True)
 
     def seek(cur):
-        mine = [r for r in rounds() if not (cur["version"] and r["version"] == cur["version"] and r["id"] == cur["id"])]
+        mine = [r for r in rounds() if r["crew"] == cur["crew"] and not (cur["version"] and r["version"] == cur["version"] and r["id"] == cur["id"])]
         want = cur["prev"]
         for how, test in (("id", lambda r: r["id"] == cur["id"]), ("card", lambda r: want and want in (r["id"], r["receipt"]))):
             for r in mine:
@@ -298,14 +317,14 @@ def register(app):
         return "", None
 
     def pair(old, new):
-        ""
         spot = lambda test: [j for j, n in enumerate(new) if test(n)]
         for c in old:
             k, w = keys(c["name"]), words(c["name"])
+            near = lambda n: not clash(c.get("ep"), n.get("ep"))
             hot = spot(lambda n: n["same"] and n["hash"] == c.get("hash"))
             named = spot(lambda n: n["name"] == c["name"])
-            keyed = named + spot(lambda n: k[1] and n["name"] != c["name"] and keys(n["name"]) == k and bool(n.get("join")) == bool(c.get("join")))
-            told = spot(lambda n: len(w) > 1 and words(n["name"]) == w)
+            keyed = named + spot(lambda n: k[1] and n["name"] != c["name"] and keys(n["name"]) == k and near(n) and bool(n.get("join")) == bool(c.get("join")))
+            told = spot(lambda n: len(w) > 1 and words(n["name"]) == w and near(n))
             fresh = [j for j in keyed if not new[j]["same"]]
             if hot and not set(hot) & set(keyed):
                 c["to"] = hot[0]
@@ -319,15 +338,14 @@ def register(app):
                 c["to"] = (fresh or keyed or [-1])[0]
 
     def place(said, old, new):
-        ""
         out = {}
         for label in said:
-            k = shot(label)
-            hit = next((c for c in old if c["name"] == label), None) or next((c for c in old if k and shot(c["name"]) == k), None)
+            k, e = shot(label), episode(label)
+            hit = next((c for c in old if c["name"] == label), None) or next((c for c in old if k and shot(c["name"]) == k and not clash(e, c.get("ep"))), None)
             if hit:
                 out[label] = hit["to"]
                 continue
-            probe = {"name": label}
+            probe = {"name": label, "ep": e}
             pair([probe], new)
             j = probe["to"]
             out[label] = j if j >= 0 and (new[j]["name"] == label or shot(new[j]["name"]) == k) else -1
@@ -337,7 +355,6 @@ def register(app):
 
 
     def timing(old, new):
-        ""
         maps, busy = {}, False
         for c in old:
             if c["same"] or c["to"] < 0 or not c["file"]:
@@ -380,12 +397,12 @@ def register(app):
         how, r = seek(cur)
         if not r:
             return {"found": False}
-        old = [dict(c) for c in r["clips"] if isinstance(c, dict)]
+        old = [dict(c, ep=episode(c["name"], r["title"])) for c in r["clips"] if isinstance(c, dict)]
         size = {c.get("size") for c in old}
         hashes = {c.get("hash") for c in old} - {None}
         new = []
         for c in cur["clips"]:
-            n = {"name": c["name"], "join": bool(c.get("join")), "same": None, "hash": ""}
+            n = {"name": c["name"], "ep": episode(c["name"], cur["title"]), "join": bool(c.get("join")), "same": None, "hash": ""}
             try:
                 p = app.file(c.get("src"))
                 if hashes:
@@ -419,7 +436,8 @@ def register(app):
         if not s("id"):
             raise ValueError("id_required")
         clips = [c for c in clips if isinstance(c, dict) and isinstance(c.get("name"), str)][:400]
-        return answer({"id": s("id"), "title": s("title"), "version": s("version"), "prev": s("prev"), "clips": clips, "names": [c["name"] for c in clips]})
+        return answer({"id": s("id"), "title": s("title"), "version": s("version"), "prev": s("prev"), "clips": clips, "names": [c["name"] for c in clips],
+                       "crew": app.crew(s("crew")), "work": s("work")})
 
     @app.get("api/prev")
     def prev(req):

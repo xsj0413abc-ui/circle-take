@@ -1,10 +1,9 @@
-""
 import json
 import re
 import subprocess
 import threading
 
-from .lineup import EYE, MAKE, eye, level, look, sign, tool
+from .lineup import sign, tool
 
 VER = 1
 
@@ -20,7 +19,7 @@ def by_ffmpeg(p, tell):
 
 
 def register(app):
-    if not (tool("ffmpeg") or level() and (EYE.exists() or MAKE.exists())):
+    if not tool("ffmpeg"):
         return
     root, now, turn = app.store / "cuts", {}, threading.Lock()
 
@@ -34,10 +33,7 @@ def register(app):
                 fin.update(m)
         try:
             with turn:
-                if eye():
-                    look([{"i": 0, "src": str(p), "kind": "cuts"}], tell)
-                else:
-                    by_ffmpeg(p, tell)
+                by_ffmpeg(p, tell)
         except (OSError, ValueError, subprocess.SubprocessError):
             pass
         if not fin.get("ok"):

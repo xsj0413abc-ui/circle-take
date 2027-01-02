@@ -4,7 +4,6 @@ build/
 dist/
 .circle-take/
 .DS_Store
-circle_take/ext/bin/
 .env
 .env.*
 !.env.example

@@ -2,13 +2,18 @@
 
 A card is one thing to decide on:
   reel    the single-version shots of one folder (plus its images and audio)
-  takes   several takes of one shot
+  takes   several takes of one shot, to pick from
   script  one .md / .txt file
 Subfolders are treated as scenes.
+
+From the second round on, a shot keeps its place: one new version of a shot the
+director has answered replaces the old one in the reel. Several at once get a
+card of their own.
 """
 import hashlib
 import os
 import re
+from itertools import zip_longest
 from pathlib import Path
 
 STORE = ".circle-take"
@@ -61,7 +66,7 @@ class Item:
         self.rel = path.relative_to(root).as_posix()
         self.stem, self.ext = path.stem, path.suffix.lower()
         self.stamp = "%x-%x" % (st.st_mtime_ns // 1_000_000, st.st_size)
-        self.size = st.st_size
+        self.size, self.mtime = st.st_size, st.st_mtime
         self.label = label_of(self.stem)
         self.take = 0
 
@@ -77,6 +82,9 @@ class Card:
     def __init__(self, kind, key, scene, title, short):
         self.kind, self.key, self.scene, self.title, self.short = kind, key, scene, title, short
         self.videos, self.images, self.audios, self.script = [], [], [], None
+        self.older = []     # versions that were replaced on this card
+        self.prev = ""      # where this shot was answered last, if that was another card
+        self.answered = ""  # when the director answered, unless something new came in since
 
     @property
     def id(self):
@@ -92,7 +100,7 @@ class Card:
         return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:16]
 
 
-def walk(root):
+def walk(root, landed=lambda f: f):
     """Yields (scene, [items]) for the folder and up to two levels below it."""
     root = Path(root)
     count = 0
@@ -115,7 +123,8 @@ def walk(root):
                     item = Item(root, Path(e.path))
                     if not item.kind or (item.kind == "script" and (item.stem.lower().split(".")[0] in NOT_SCRIPTS or item.size > MAX_SCRIPT)):
                         continue
-                    if item.size and count < MAX_FILES:
+                    item = landed(item)
+                    if item and item.size and count < MAX_FILES:
                         items.append(item)
                         count += 1
             except OSError:
@@ -130,8 +139,8 @@ def group_takes(videos):
     groups = {}
     for v in videos:
         got = parse_take(v.stem)
+        v.take = got[1] if got else 0
         if got:
-            v.take = got[1]
             groups.setdefault(got[0].lower(), (got[0], []))[1].append(v)
     # "S07.mp4" next to "S07_v2.mp4" is the first take of the same shot
     for v in videos:
@@ -154,34 +163,59 @@ def group_takes(videos):
     return takes, singles
 
 
-def cards_in(root):
+def history(past):
+    """What the director has answered: {file: (round, stamp)} and {card id: when}."""
+    shown, answered = {}, {}
+    for n, sub in enumerate(past):
+        for c in sub["cards"]:
+            answered[c["id"]] = sub["at"]
+            for rel, stamp in zip_longest(c["files"], c.get("stamps") or []):
+                shown[rel] = n, stamp
+    return shown, answered
+
+
+def cards_in(root, past=(), landed=lambda f: f):
+    """past: the submissions so far, oldest first. landed: swaps or drops a file before it is used."""
     root = Path(root).resolve()
+    shown, answered = history(past)
+
+    def is_new(f):
+        return f.rel not in shown or shown[f.rel][1] not in (None, f.stamp)
+
     out = []
-    for scene, items in walk(root):
+    for scene, items in walk(root, landed):
         where = scene.replace("/", " · ") if scene else root.name
         by = {k: [i for i in items if i.kind == k] for k in ("video", "image", "audio", "script")}
         takes, singles = group_takes(by["video"])
-        cards = []
+        cards, older = [], []
         for name, members in takes.items():
             shot = name or (scene.rsplit("/", 1)[-1] if scene else root.name)
             nice = shot.replace("_", " ")
-            c = Card("takes", "takes:" + (name or shot), scene, (where + " · " + nice) if scene and name else nice, label_of(nice))
+            c = Card("takes", "takes:" + shot, scene, (where + " · " + nice) if scene and name else nice, label_of(nice))
+            new = [m for m in members if is_new(m)]
+            if len(new) < len(members) and c.id not in answered:  # answered as part of the reel
+                if len(new) < 2:
+                    now = new[0] if new else max(members, key=lambda m: shown[m.rel][0])
+                    singles.append(now)
+                    older += [m for m in members if m is not now]
+                    continue
+                c.prev = scene + "/reel" if scene else "reel"
             c.videos = members
             cards.append(c)
-        if singles or (by["audio"] and not takes) or (by["image"] and not takes):
+        if singles or by["image"] or by["audio"]:
+            singles.sort(key=lambda v: natural(v.stem))
             title = singles[0].label if len(singles) == 1 and not by["image"] else where
             c = Card("reel", "reel", scene, title, title)
-            c.videos, c.images, c.audios = singles, by["image"], by["audio"]
-            cards.append(c)
-        elif by["image"] or by["audio"]:
-            c = Card("reel", "images", scene, where, where)
-            c.images, c.audios = by["image"], by["audio"]
+            c.videos, c.images, c.audios, c.older = singles, by["image"], by["audio"], older
             cards.append(c)
         cards.sort(key=lambda c: (not c.videos, natural(c.videos[0].stem if c.videos else c.key)))
         for s in by["script"]:
             c = Card("script", "script:" + s.stem, scene, s.label, s.label)
             c.script = s
             cards.append(c)
+        for c in cards:
+            if not any(is_new(f) for f in c.files):
+                c.answered = answered.get(c.id, "")
         out += cards
     # Video first: it's what the room is for
     out.sort(key=lambda c: (c.scene != "", natural(c.scene)))
